@@ -329,12 +329,37 @@ namespace FastExplorer
                     return;
                 }
 
-                // 特殊シェルURI
+                // 特殊シェルURI・ネットワーク/WSLパス
+                string normalizedShell = clean.TrimEnd('\\', '/');
+                if (normalizedShell.Equals("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}", StringComparison.OrdinalIgnoreCase) ||
+                    normalizedShell.Equals("shell:MyComputerFolder", StringComparison.OrdinalIgnoreCase) ||
+                    normalizedShell.Equals("ThisPC", StringComparison.OrdinalIgnoreCase))
+                {
+                    targetPath = "ThisPC";
+                    return;
+                }
+                if (normalizedShell.Equals("::{F874310E-B6B7-47DC-BC84-B9E6B38F5903}", StringComparison.OrdinalIgnoreCase) ||
+                    normalizedShell.Equals("::{679F85CB-0220-4080-B29B-5540CC05AAB6}", StringComparison.OrdinalIgnoreCase) ||
+                    normalizedShell.Equals("Home", StringComparison.OrdinalIgnoreCase))
+                {
+                    targetPath = "Home";
+                    return;
+                }
+                if (normalizedShell.Equals("::{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}", StringComparison.OrdinalIgnoreCase) ||
+                    normalizedShell.Equals("shell:NetworkPlacesFolder", StringComparison.OrdinalIgnoreCase))
+                {
+                    targetPath = "shell:NetworkPlacesFolder";
+                    return;
+                }
                 if (clean.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) ||
                     clean.StartsWith("::", StringComparison.OrdinalIgnoreCase) ||
-                    clean.StartsWith(@"\\", StringComparison.OrdinalIgnoreCase) ||
-                    clean.Equals("ThisPC", StringComparison.OrdinalIgnoreCase) ||
-                    clean.Equals("Home", StringComparison.OrdinalIgnoreCase))
+                    clean.StartsWith(@"\\?\", StringComparison.OrdinalIgnoreCase) ||
+                    clean.StartsWith(@"\\.\", StringComparison.OrdinalIgnoreCase))
+                {
+                    // 非対応の特殊シェル名前空間（コントロールパネル等）やデバイスパスは無視して空フォルダ化を防止
+                    continue;
+                }
+                if (clean.StartsWith(@"\\", StringComparison.OrdinalIgnoreCase))
                 {
                     targetPath = clean;
                     return;

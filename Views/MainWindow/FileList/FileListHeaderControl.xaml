@@ -14,7 +14,7 @@
                 <CheckBox x:Name="SelectAllCheckBox"
                           MinWidth="0" MinHeight="0" Padding="0" Margin="8,0,8,0"
                           VerticalAlignment="Center" HorizontalAlignment="Center"
-                          IsThreeState="True"
+                          IsThreeState="False"
                           Click="SelectAllCheckBox_Click"
                           ToolTipService.ToolTip="すべて選択 / 選択解除"/>
             </Border>

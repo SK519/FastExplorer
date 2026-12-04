@@ -150,6 +150,9 @@
             </Style>
             <Style TargetType="ToolTip" BasedOn="{StaticResource DefaultToolTipStyle}"/>
 
+            <Style x:Key="DefaultCheckBoxStyle" TargetType="CheckBox" BasedOn="{StaticResource StableCheckBoxStyle}"/>
+            <Style TargetType="CheckBox" BasedOn="{StaticResource StableCheckBoxStyle}"/>
+
             <Style x:Key="ContextMenuItemButtonStyle" TargetType="Button">
                 <Setter Property="Background" Value="Transparent"/>
                 <Setter Property="BorderThickness" Value="0"/>
