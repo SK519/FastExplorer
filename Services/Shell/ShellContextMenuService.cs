@@ -292,7 +292,7 @@ namespace FastExplorer.Services
             if (!ShellComHelper.TryGetContextMenuForFolderBackground(hwnd, folderPath, out var pContextMenu, out var comObjectsToRelease, out var pidlsToFree))
             {
                 // フォールバック: フォルダー自身の通常コンテキストメニュー
-                ShowContextMenu(hwnd, [folderPath], screenPos, isShift);
+                ShowContextMenu(hwnd, new[] { folderPath }, screenPos, isShift);
                 return;
             }
 

@@ -43,13 +43,19 @@ namespace FastExplorer
         }
 
         private TabViewItem? _lastPressedTabViewItem;
-        private readonly Stack<string> _recentlyClosedTabs = new();
+        private const int MaxRecentlyClosedTabs = 50;
+        private readonly LinkedList<string> _recentlyClosedTabs = new();
 
         public void RestoreRecentlyClosedTab()
         {
-            if (_recentlyClosedTabs.TryPop(out string? path) && !string.IsNullOrEmpty(path))
+            if (_recentlyClosedTabs.Last != null)
             {
-                CreateNewTab(path);
+                string path = _recentlyClosedTabs.Last.Value;
+                _recentlyClosedTabs.RemoveLast();
+                if (!string.IsNullOrEmpty(path))
+                {
+                    CreateNewTab(path);
+                }
             }
         }
 
@@ -127,9 +133,32 @@ namespace FastExplorer
             }
         }
 
+        private sealed class TabEventHandlers
+        {
+            public required PropertyChangedEventHandler PropertyChanged;
+            public required Action<NavigationTabItem> Navigated;
+            public required Action<NavigationTabItem> ViewModeChanged;
+            public required Action<NavigationTabItem, string> ItemSelectionRequested;
+        }
+
+        private readonly Dictionary<NavigationTabItem, TabEventHandlers> _tabEventHandlers = [];
+
+        private void UnhookTabEvents(NavigationTabItem tab)
+        {
+            if (_tabEventHandlers.Remove(tab, out var handlers))
+            {
+                tab.PropertyChanged -= handlers.PropertyChanged;
+                tab.Navigated -= handlers.Navigated;
+                tab.ViewModeChanged -= handlers.ViewModeChanged;
+                tab.ItemSelectionRequested -= handlers.ItemSelectionRequested;
+            }
+        }
+
         private void HookTabEvents(NavigationTabItem tab, TabViewItem tabViewItem)
         {
-            tab.PropertyChanged += (s, e) =>
+            UnhookTabEvents(tab);
+
+            PropertyChangedEventHandler propHandler = (s, e) =>
             {
                 if (e.PropertyName == nameof(NavigationTabItem.Header))
                 {
@@ -148,7 +177,7 @@ namespace FastExplorer
                 }
             };
 
-            tab.Navigated += (navTab) =>
+            Action<NavigationTabItem> navigatedHandler = (navTab) =>
             {
                 tabViewItem.IconSource = IconThumbnailService.GetIconSourceForNavigationPath(navTab.CurrentPath);
 
@@ -165,7 +194,7 @@ namespace FastExplorer
                 }
             };
 
-            tab.ViewModeChanged += (navTab) =>
+            Action<NavigationTabItem> viewModeHandler = (navTab) =>
             {
                 if (CurrentTab == navTab)
                 {
@@ -173,7 +202,7 @@ namespace FastExplorer
                 }
             };
 
-            tab.ItemSelectionRequested += (navTab, selectName) =>
+            Action<NavigationTabItem, string> selectionHandler = (navTab, selectName) =>
             {
                 if (CurrentTab == navTab && !string.IsNullOrEmpty(selectName))
                 {
@@ -207,6 +236,19 @@ namespace FastExplorer
                     });
                 }
             };
+
+            tab.PropertyChanged += propHandler;
+            tab.Navigated += navigatedHandler;
+            tab.ViewModeChanged += viewModeHandler;
+            tab.ItemSelectionRequested += selectionHandler;
+
+            _tabEventHandlers[tab] = new TabEventHandlers
+            {
+                PropertyChanged = propHandler,
+                Navigated = navigatedHandler,
+                ViewModeChanged = viewModeHandler,
+                ItemSelectionRequested = selectionHandler
+            };
         }
 
         public void DetachTab(TabViewItem tabViewItem, bool disposeModel = false)
@@ -224,6 +266,7 @@ namespace FastExplorer
 
             if (tabViewItem.DataContext is NavigationTabItem navTab)
             {
+                UnhookTabEvents(navTab);
                 _tabs.Remove(navTab);
                 if (disposeModel)
                 {
@@ -307,7 +350,11 @@ namespace FastExplorer
         {
             if (tabViewItem.DataContext is NavigationTabItem navTab && !string.IsNullOrEmpty(navTab.CurrentPath))
             {
-                _recentlyClosedTabs.Push(navTab.CurrentPath);
+                while (_recentlyClosedTabs.Count >= MaxRecentlyClosedTabs)
+                {
+                    _recentlyClosedTabs.RemoveFirst();
+                }
+                _recentlyClosedTabs.AddLast(navTab.CurrentPath);
             }
 
             if (MainTabView.TabItems.Count <= 1)

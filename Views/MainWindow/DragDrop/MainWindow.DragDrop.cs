@@ -268,12 +268,23 @@ namespace FastExplorer
             {
                 lock (_launchLock)
                 {
-                    if (_lastLaunchTimes.TryGetValue(exePath, out var lastTime) && (DateTime.UtcNow - lastTime).TotalMilliseconds < 1000)
+                    var now = DateTime.UtcNow;
+                    if (_lastLaunchTimes.TryGetValue(exePath, out var lastTime) && (now - lastTime).TotalMilliseconds < 1000)
                     {
                         Debug.WriteLine($"[LaunchExecutableWithFiles] Ignored rapid duplicate launch for {exePath}");
                         return;
                     }
-                    _lastLaunchTimes[exePath] = DateTime.UtcNow;
+                    if (_lastLaunchTimes.Count > 64)
+                    {
+                        foreach (var kv in _lastLaunchTimes)
+                        {
+                            if ((now - kv.Value).TotalSeconds > 5)
+                            {
+                                _lastLaunchTimes.TryRemove(kv.Key, out _);
+                            }
+                        }
+                    }
+                    _lastLaunchTimes[exePath] = now;
                 }
 
                 string targetPath = exePath;

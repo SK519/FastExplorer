@@ -209,23 +209,36 @@ namespace FastExplorer.Views.Properties
                 else
                 {
                     HeaderImageIcon.Visibility = Visibility.Visible;
-                    Task.Run(async () =>
+                    _ = Task.Run(() =>
                     {
                         bool isDir = _model.TargetType == PropertyTargetType.SingleFolder;
                         var bmp = IconThumbnailService.GetSoftwareBitmapForPath(_model.FullPath, isDir, true);
                         if (bmp != null)
                         {
-                            try
+                            bool enqueued = this.DispatcherQueue.TryEnqueue(() =>
                             {
-                                var copy = SoftwareBitmap.Copy(bmp);
-                                this.DispatcherQueue.TryEnqueue(async () =>
+                                try
                                 {
-                                    var src = new SoftwareBitmapSource();
-                                    await src.SetBitmapAsync(copy);
-                                    HeaderImageIcon.Source = src;
-                                });
+                                    var wb = IconThumbnailService.CreateWriteableBitmapFromSoftwareBitmap(bmp);
+                                    if (wb != null)
+                                    {
+                                        HeaderImageIcon.Source = wb;
+                                    }
+                                }
+                                catch { }
+                                finally
+                                {
+                                    if (!IconThumbnailService.IsSharedBitmap(bmp))
+                                    {
+                                        try { bmp.Dispose(); } catch { }
+                                    }
+                                }
+                            });
+
+                            if (!enqueued && !IconThumbnailService.IsSharedBitmap(bmp))
+                            {
+                                try { bmp.Dispose(); } catch { }
                             }
-                            catch { }
                         }
                     });
                 }
@@ -533,7 +546,15 @@ namespace FastExplorer.Views.Properties
 
         private void PropertiesWindow_Closed(object sender, WindowEventArgs args)
         {
-            _model?.CancelOperations();
+            if (_model != null)
+            {
+                _model.PropertyChanged -= Model_PropertyChanged;
+                _model.CancelOperations();
+            }
+            if (HeaderImageIcon != null)
+            {
+                HeaderImageIcon.Source = null;
+            }
         }
     }
 }

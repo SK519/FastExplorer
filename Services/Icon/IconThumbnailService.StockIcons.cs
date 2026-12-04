@@ -9,8 +9,6 @@ namespace FastExplorer.Services
 {
     public partial class IconThumbnailService
     {
-        private static readonly ConcurrentDictionary<string, SoftwareBitmap> _extensionIconCache = new(StringComparer.OrdinalIgnoreCase);
-
         public static SoftwareBitmap? GetStockIconSoftwareBitmap(Win32Interop.SHSTOCKICONID stockIconId, bool large = true)
         {
             try
@@ -194,11 +192,6 @@ namespace FastExplorer.Services
         {
             if (string.IsNullOrEmpty(extension)) return DefaultFileBitmap;
 
-            if (_extensionIconCache.TryGetValue(extension, out var cached))
-            {
-                return cached;
-            }
-
             try
             {
                 var shinfo = new Win32Interop.SHFILEINFOW();
@@ -217,7 +210,6 @@ namespace FastExplorer.Services
                         var bmp = ConvertHIconToSoftwareBitmap(shinfo.hIcon);
                         if (bmp != null)
                         {
-                            _extensionIconCache[extension] = bmp;
                             return bmp;
                         }
                     }
@@ -229,12 +221,7 @@ namespace FastExplorer.Services
             }
             catch { }
 
-            var fallback = DefaultFileBitmap;
-            if (fallback != null)
-            {
-                _extensionIconCache[extension] = fallback;
-            }
-            return fallback;
+            return DefaultFileBitmap;
         }
 
         public static SoftwareBitmap? GetDriveSoftwareBitmap(string drivePath = "C:\\", bool large = false)

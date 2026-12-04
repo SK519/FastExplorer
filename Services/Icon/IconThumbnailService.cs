@@ -15,16 +15,15 @@ namespace FastExplorer.Services
         private static readonly Lazy<IconThumbnailService> _instance = new(() => new IconThumbnailService());
         public static IconThumbnailService Instance => _instance.Value;
 
-        private readonly ConcurrentDictionary<string, SoftwareBitmap> _lruCache = new();
         private readonly ConcurrentDictionary<string, Microsoft.UI.Xaml.Media.ImageSource> _imageSourceCache = new(StringComparer.OrdinalIgnoreCase);
         private readonly ConcurrentDictionary<string, Microsoft.UI.Xaml.Media.ImageSource> _thumbnailSourceCache = new(StringComparer.OrdinalIgnoreCase);
-        private readonly LinkedList<string> _lruKeys = new();
         private readonly LinkedList<string> _imageSourceKeys = new();
         private readonly LinkedList<string> _thumbnailSourceKeys = new();
         private readonly object _lruLock = new();
         private const int MaxCacheEntries = 500;
         private const int MaxThumbnailCacheEntries = 240;
         private const int MaxWorkQueueSize = 512;
+        private int _initializedFlag;
 
         // UI反映待ちの未解放 SoftwareBitmap 数を制限するバックプレッシャー (ネイティブメモリスパイク & 0xc000027b クラッシュ防止)
         private readonly SemaphoreSlim _inFlightSemaphore = new(16, 16);
@@ -112,6 +111,11 @@ namespace FastExplorer.Services
             _dispatcherQueue = dispatcherQueue;
             _initEvent.Set();
 
+            if (Interlocked.Exchange(ref _initializedFlag, 1) != 0)
+            {
+                return;
+            }
+
             // 重い Win32/COM/GDI+ ビットマップ抽出はバックグラウンドスレッドで実行し、UIスレッドのブロックを完全排除
             System.Threading.Tasks.Task.Run(async () =>
             {
@@ -127,68 +131,41 @@ namespace FastExplorer.Services
                     var wslBmp = GetWslSoftwareBitmap(96);
                     var driveBmp = GetDriveSoftwareBitmap("C:\\", false);
 
-                    _defaultFolderBitmap = folderBmp;
-                    _defaultFileBitmap = fileBmp;
-                    _defaultHomeBitmap = homeBmp;
-                    _defaultRecycleBinBitmap = recycleBmp;
-                    _defaultPcBitmap = pcBmp;
-                    _defaultNetworkBitmap = netBmp;
-                    _defaultWslBitmap = wslBmp;
-                    _defaultDriveBitmap = driveBmp;
-
-                    // 2. UIスレッド上で SoftwareBitmapSource に変換 (最優先バッチ)
-                    _dispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.High, async () =>
+                    // 2. UIスレッド上で WriteableBitmap に変換し、元 SoftwareBitmap を即座に Dispose して二重保持を排除
+                    _dispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.High, () =>
                     {
+                        static void UploadAndDispose(
+                            SoftwareBitmap? bmp,
+                            ref Microsoft.UI.Xaml.Media.ImageSource? targetField)
+                        {
+                            if (bmp == null) return;
+                            try
+                            {
+                                var wb = CreateWriteableBitmapFromSoftwareBitmap(bmp);
+                                if (wb != null)
+                                {
+                                    targetField = wb;
+                                }
+                            }
+                            finally
+                            {
+                                if (!IsSharedBitmap(bmp))
+                                {
+                                    try { bmp.Dispose(); } catch { }
+                                }
+                            }
+                        }
+
                         try
                         {
-                            if (folderBmp != null)
-                            {
-                                var src = new SoftwareBitmapSource();
-                                await src.SetBitmapAsync(folderBmp);
-                                _defaultFolderSource = src;
-                            }
-                            if (fileBmp != null)
-                            {
-                                var src = new SoftwareBitmapSource();
-                                await src.SetBitmapAsync(fileBmp);
-                                _defaultFileSource = src;
-                            }
-                            if (homeBmp != null)
-                            {
-                                var src = new SoftwareBitmapSource();
-                                await src.SetBitmapAsync(homeBmp);
-                                _defaultHomeSource = src;
-                            }
-                            if (recycleBmp != null)
-                            {
-                                var src = new SoftwareBitmapSource();
-                                await src.SetBitmapAsync(recycleBmp);
-                                _defaultRecycleBinSource = src;
-                            }
-                            if (pcBmp != null)
-                            {
-                                var src = new SoftwareBitmapSource();
-                                await src.SetBitmapAsync(pcBmp);
-                                _defaultPcSource = src;
-                            }
-                            if (netBmp != null)
-                            {
-                                var src = new SoftwareBitmapSource();
-                                await src.SetBitmapAsync(netBmp);
-                                _defaultNetworkSource = src;
-                            }
-                            if (wslBmp != null)
-                            {
-                                var src = new SoftwareBitmapSource();
-                                await src.SetBitmapAsync(wslBmp);
-                                _defaultWslSource = src;
-                            }
-                            if (driveBmp != null)
-                            {
-                                var src = new SoftwareBitmapSource();
-                                await src.SetBitmapAsync(driveBmp);
-                                _defaultDriveSource = src;
-                            }
+                            UploadAndDispose(folderBmp, ref _defaultFolderSource);
+                            UploadAndDispose(fileBmp, ref _defaultFileSource);
+                            UploadAndDispose(homeBmp, ref _defaultHomeSource);
+                            UploadAndDispose(recycleBmp, ref _defaultRecycleBinSource);
+                            UploadAndDispose(pcBmp, ref _defaultPcSource);
+                            UploadAndDispose(netBmp, ref _defaultNetworkSource);
+                            UploadAndDispose(wslBmp, ref _defaultWslSource);
+                            UploadAndDispose(driveBmp, ref _defaultDriveSource);
 
                             DefaultIconsInitialized?.Invoke();
                         }
@@ -210,17 +187,31 @@ namespace FastExplorer.Services
                                 var bmp = GetDriveSoftwareBitmap(root, false);
                                 if (bmp != null)
                                 {
-                                    _dispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, async () =>
+                                    bool enqueued = _dispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
                                     {
                                         try
                                         {
-                                            var src = new SoftwareBitmapSource();
-                                            await src.SetBitmapAsync(bmp);
-                                            _driveSourceCache[root] = src;
-                                            _driveSourceCache[root.TrimEnd('\\')] = src;
+                                            var wb = CreateWriteableBitmapFromSoftwareBitmap(bmp);
+                                            if (wb != null)
+                                            {
+                                                _driveSourceCache[root] = wb;
+                                                _driveSourceCache[root.TrimEnd('\\')] = wb;
+                                            }
                                         }
                                         catch { }
-                                    });
+                                        finally
+                                        {
+                                            if (!IsSharedBitmap(bmp))
+                                            {
+                                                try { bmp.Dispose(); } catch { }
+                                            }
+                                        }
+                                    }) == true;
+
+                                    if (!enqueued && !IsSharedBitmap(bmp))
+                                    {
+                                        try { bmp.Dispose(); } catch { }
+                                    }
                                 }
                             }
                             catch { }
@@ -234,26 +225,97 @@ namespace FastExplorer.Services
                         ".txt", ".pdf", ".zip", ".png", ".jpg", ".jpeg",
                         ".mp4", ".docx", ".xlsx", ".pptx", ".exe"
                     };
-                    foreach (var ext in commonExtensions)
-                    {
-                        var bmp = GetSoftwareBitmapForExtension(ext);
-                        if (bmp != null)
-                        {
-                            _dispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, async () =>
-                            {
-                                try
-                                {
-                                    var src = new SoftwareBitmapSource();
-                                    await src.SetBitmapAsync(bmp);
-                                    _extensionSourceCache[ext] = src;
-                                }
-                                catch { }
-                            });
-                        }
-                    }
+                    WarmupExtensionIcons(commonExtensions);
                 }
                 catch { }
             });
+        }
+
+        /// <summary>
+        /// UI スレッド上から指定拡張子の共有 ImageSource を取得または生成してキャッシュする。
+        /// </summary>
+        public static Microsoft.UI.Xaml.Media.ImageSource? GetOrCreateExtensionImageSource(string extension)
+        {
+            if (string.IsNullOrEmpty(extension))
+            {
+                return _defaultFileSource;
+            }
+
+            if (_extensionSourceCache.TryGetValue(extension, out var cached))
+            {
+                return cached;
+            }
+
+            var bmp = GetSoftwareBitmapForExtension(extension);
+            if (bmp == null)
+            {
+                return _defaultFileSource;
+            }
+
+            try
+            {
+                var wb = CreateWriteableBitmapFromSoftwareBitmap(bmp);
+                if (wb != null)
+                {
+                    _extensionSourceCache[extension] = wb;
+                    return wb;
+                }
+            }
+            finally
+            {
+                if (!IsSharedBitmap(bmp))
+                {
+                    try { bmp.Dispose(); } catch { }
+                }
+            }
+
+            return _defaultFileSource;
+        }
+
+        /// <summary>
+        /// バックグラウンドから未キャッシュ拡張子のアイコンを事前抽出し、UI スレッドで共有 ImageSource に登録する。
+        /// </summary>
+        public void WarmupExtensionIcons(IEnumerable<string> extensions)
+        {
+            if (extensions == null) return;
+            var dq = _dispatcherQueue;
+            if (dq == null) return;
+
+            foreach (var ext in extensions)
+            {
+                if (string.IsNullOrEmpty(ext) || _extensionSourceCache.ContainsKey(ext)) continue;
+
+                var bmp = GetSoftwareBitmapForExtension(ext);
+                if (bmp == null) continue;
+
+                bool enqueued = dq.TryEnqueue(DispatcherQueuePriority.Low, () =>
+                {
+                    try
+                    {
+                        if (!_extensionSourceCache.ContainsKey(ext))
+                        {
+                            var wb = CreateWriteableBitmapFromSoftwareBitmap(bmp);
+                            if (wb != null)
+                            {
+                                _extensionSourceCache[ext] = wb;
+                            }
+                        }
+                    }
+                    catch { }
+                    finally
+                    {
+                        if (!IsSharedBitmap(bmp))
+                        {
+                            try { bmp.Dispose(); } catch { }
+                        }
+                    }
+                });
+
+                if (!enqueued && !IsSharedBitmap(bmp))
+                {
+                    try { bmp.Dispose(); } catch { }
+                }
+            }
         }
 
         private static readonly ConcurrentDictionary<string, Microsoft.UI.Xaml.Media.ImageSource> _driveSourceCache = new(StringComparer.OrdinalIgnoreCase);
@@ -442,11 +504,6 @@ namespace FastExplorer.Services
             if (_imageSourceCache.TryGetValue(key, out var cachedSource))
             {
                 item.Icon = cachedSource;
-                return;
-            }
-            if (_lruCache.TryGetValue(key, out var cachedBitmap))
-            {
-                SetIconToItem(item, cachedBitmap, key, disposeAfterUpload: false, releaseSemaphore: false, Volatile.Read(ref _queueGeneration));
                 return;
             }
 

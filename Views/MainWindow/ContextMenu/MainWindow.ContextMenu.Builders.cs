@@ -361,10 +361,10 @@ namespace FastExplorer
         {
             try
             {
-                var wb = IconThumbnailService.CreateWriteableBitmapFromSoftwareBitmap(app.IconBitmap);
-                if (wb != null)
+                var imgSrc = OpenWithService.GetOrCreateAppIconSource(app);
+                if (imgSrc != null)
                 {
-                    menuItem.Icon = new ImageIcon { Source = wb };
+                    menuItem.Icon = new ImageIcon { Source = imgSrc };
                     return;
                 }
 

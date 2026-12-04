@@ -107,6 +107,16 @@ namespace FastExplorer
             catch { }
         }
 
+        private void ClearShellPrefetchCache()
+        {
+            lock (_shellPrefetchLock)
+            {
+                _prefetchedShellKey = null;
+                _prefetchedShellItems = null;
+                _prefetchedShellTimestamp = 0;
+            }
+        }
+
         private bool TryGetPrefetchedShellItems(IReadOnlyList<string> paths, out List<ExtractedShellItem> items)
         {
             string key = BuildShellPrefetchKey(paths);
@@ -560,11 +570,10 @@ namespace FastExplorer
         {
             try
             {
-                var softwareBitmap = IconThumbnailService.GetSoftwareBitmapForExtension(extension);
-                var wb = IconThumbnailService.CreateWriteableBitmapFromSoftwareBitmap(softwareBitmap);
-                if (wb != null)
+                var imgSrc = IconThumbnailService.GetOrCreateExtensionImageSource(extension);
+                if (imgSrc != null)
                 {
-                    menuItem.Icon = new ImageIcon { Source = wb };
+                    menuItem.Icon = new ImageIcon { Source = imgSrc };
                     return;
                 }
 

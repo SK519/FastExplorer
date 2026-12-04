@@ -97,8 +97,8 @@ namespace FastExplorer
                         };
 
                         using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 65536, useAsync: true))
+                        using (var ras = fs.AsRandomAccessStream())
                         {
-                            var ras = fs.AsRandomAccessStream();
                             await bitmap.SetSourceAsync(ras);
                         }
 

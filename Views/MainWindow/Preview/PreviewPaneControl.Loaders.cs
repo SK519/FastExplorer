@@ -271,13 +271,26 @@ namespace FastExplorer.Views.MainWindow.Preview
 
                 // 一般ファイルアイコンの高品質取得
                 var bmp = await Task.Run(() => IconThumbnailService.GetSoftwareBitmapForPath(item.FullPath, item.IsDirectory, true), ct);
-                if (bmp != null && !ct.IsCancellationRequested)
+                if (bmp != null)
                 {
-                    await SetCopiedBitmapSafeAsync(PreviewLargeImageIcon, bmp);
-                    if (!ct.IsCancellationRequested)
+                    try
                     {
-                        PreviewLargeImageIcon.Visibility = Visibility.Visible;
-                        PreviewLargeFontIcon.Visibility = Visibility.Collapsed;
+                        if (!ct.IsCancellationRequested)
+                        {
+                            await SetCopiedBitmapSafeAsync(PreviewLargeImageIcon, bmp);
+                            if (!ct.IsCancellationRequested)
+                            {
+                                PreviewLargeImageIcon.Visibility = Visibility.Visible;
+                                PreviewLargeFontIcon.Visibility = Visibility.Collapsed;
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        if (!IconThumbnailService.IsSharedBitmap(bmp))
+                        {
+                            try { bmp.Dispose(); } catch { }
+                        }
                     }
                 }
             }

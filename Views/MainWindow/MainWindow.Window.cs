@@ -254,6 +254,17 @@ namespace FastExplorer
                 }
 
                 AppWindow.Closing += (s, e) => SaveWindowState();
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[WindowState] Error restoring: {ex.Message}");
+            }
+        }
+
+        private void AttachMinimizeMemoryTrim()
+        {
+            try
+            {
                 AppWindow.Changed += (s, e) =>
                 {
                     if (e.DidPresenterChange &&
@@ -264,10 +275,7 @@ namespace FastExplorer
                     }
                 };
             }
-            catch (Exception ex)
-            {
-                Debug.WriteLine($"[WindowState] Error restoring: {ex.Message}");
-            }
+            catch { }
         }
 
         private static void TrimWorkingMemory(bool aggressive = false)
@@ -275,6 +283,7 @@ namespace FastExplorer
             IconThumbnailService.Instance.TrimCache(aggressive ? 150 : 300);
             if (!aggressive) return;
 
+            NativeArchiveInterop.ClearListingCache();
             System.Threading.Tasks.Task.Run(() =>
             {
                 try
@@ -436,6 +445,19 @@ namespace FastExplorer
 
             SystemIntegrationService.WinEHotKeyPressed -= OnWinEHotKeyPressed;
             SystemIntegrationService.WinEHotKeyPressed += OnWinEHotKeyPressed;
+        }
+
+        private void RemoveMainWindowSubclass()
+        {
+            if (_mainWindowSubclassProc != null && WindowHandle != 0)
+            {
+                try
+                {
+                    Win32Interop.RemoveWindowSubclass(WindowHandle, _mainWindowSubclassProc, 100);
+                }
+                catch { }
+                _mainWindowSubclassProc = null;
+            }
         }
 
         private void OnWinEHotKeyPressed()

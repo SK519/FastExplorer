@@ -16,10 +16,8 @@ namespace FastExplorer.Services
         {
             lock (_lruLock)
             {
-                _lruCache.Clear();
                 _imageSourceCache.Clear();
                 _thumbnailSourceCache.Clear();
-                _lruKeys.Clear();
                 _imageSourceKeys.Clear();
                 _thumbnailSourceKeys.Clear();
             }
@@ -28,23 +26,14 @@ namespace FastExplorer.Services
         public static bool IsSharedBitmap(SoftwareBitmap? bmp)
         {
             if (bmp == null) return false;
-            if (ReferenceEquals(bmp, _defaultFolderBitmap) ||
-                ReferenceEquals(bmp, _defaultFileBitmap) ||
-                ReferenceEquals(bmp, _defaultPcBitmap) ||
-                ReferenceEquals(bmp, _defaultHomeBitmap) ||
-                ReferenceEquals(bmp, _defaultRecycleBinBitmap) ||
-                ReferenceEquals(bmp, _defaultNetworkBitmap) ||
-                ReferenceEquals(bmp, _defaultWslBitmap) ||
-                ReferenceEquals(bmp, _defaultDriveBitmap))
-            {
-                return true;
-            }
-            foreach (var shared in _extensionIconCache.Values)
-            {
-                if (ReferenceEquals(bmp, shared))
-                    return true;
-            }
-            return false;
+            return ReferenceEquals(bmp, _defaultFolderBitmap) ||
+                   ReferenceEquals(bmp, _defaultFileBitmap) ||
+                   ReferenceEquals(bmp, _defaultPcBitmap) ||
+                   ReferenceEquals(bmp, _defaultHomeBitmap) ||
+                   ReferenceEquals(bmp, _defaultRecycleBinBitmap) ||
+                   ReferenceEquals(bmp, _defaultNetworkBitmap) ||
+                   ReferenceEquals(bmp, _defaultWslBitmap) ||
+                   ReferenceEquals(bmp, _defaultDriveBitmap);
         }
 
         private static string GetCacheKey(FileItem item)
@@ -160,11 +149,6 @@ namespace FastExplorer.Services
                         });
                         continue;
                     }
-                    if (_lruCache.TryGetValue(key, out var cachedBitmap))
-                    {
-                        SetIconToItem(item, cachedBitmap, key, disposeAfterUpload: false, releaseSemaphore: false, gen);
-                        continue;
-                    }
 
                     // UI 反映待ちの SoftwareBitmap 総数を制限（バックプレッシャー）
                     _inFlightSemaphore.Wait();
@@ -180,13 +164,7 @@ namespace FastExplorer.Services
                         bitmap = ExtractIconAsSoftwareBitmap(item);
                         if (bitmap != null)
                         {
-                            bool isFileThumb = IsFileThumbnailKey(key);
-                            bool disposeAfter = isFileThumb && !IsSharedBitmap(bitmap);
-                            if (!isFileThumb)
-                            {
-                                AddToCache(key, bitmap);
-                            }
-
+                            bool disposeAfter = !IsSharedBitmap(bitmap);
                             ownershipTransferred = SetIconToItem(item, bitmap, key, disposeAfter, releaseSemaphore: true, gen);
                         }
                     }
@@ -194,7 +172,7 @@ namespace FastExplorer.Services
                     {
                         if (!ownershipTransferred)
                         {
-                            if (bitmap != null && !IsSharedBitmap(bitmap) && IsFileThumbnailKey(key))
+                            if (bitmap != null && !IsSharedBitmap(bitmap))
                             {
                                 try { bitmap.Dispose(); } catch { }
                             }
@@ -206,30 +184,6 @@ namespace FastExplorer.Services
                 {
                     // アイコン抽出エラーはスキップ
                 }
-            }
-        }
-
-        private void AddToCache(string key, SoftwareBitmap bitmap)
-        {
-            int limit = Math.Clamp(ConfigService.Current.Cache.MaxEntries, 200, MaxCacheEntries);
-            lock (_lruLock)
-            {
-                if (_lruCache.ContainsKey(key))
-                {
-                    _lruCache[key] = bitmap;
-                    return;
-                }
-
-                while (_lruCache.Count >= limit && _lruKeys.First != null)
-                {
-                    string oldestKey = _lruKeys.First.Value;
-                    _lruKeys.RemoveFirst();
-                    _lruCache.TryRemove(oldestKey, out _);
-                    _imageSourceCache.TryRemove(oldestKey, out _);
-                }
-
-                _lruCache[key] = bitmap;
-                _lruKeys.AddLast(key);
             }
         }
 
@@ -258,6 +212,15 @@ namespace FastExplorer.Services
                 return;
             }
 
+            if (key.StartsWith("ext::small::", StringComparison.OrdinalIgnoreCase))
+            {
+                string ext = key["ext::small::".Length..];
+                if (!string.IsNullOrEmpty(ext))
+                {
+                    _extensionSourceCache[ext] = source;
+                }
+            }
+
             int limit = Math.Clamp(ConfigService.Current.Cache.MaxEntries, 200, MaxCacheEntries);
             lock (_lruLock)
             {
@@ -284,12 +247,6 @@ namespace FastExplorer.Services
             int thumbKeep = Math.Min(maxKeep, 80);
             lock (_lruLock)
             {
-                while (_lruKeys.Count > maxKeep && _lruKeys.First != null)
-                {
-                    string oldestKey = _lruKeys.First.Value;
-                    _lruKeys.RemoveFirst();
-                    _lruCache.TryRemove(oldestKey, out _);
-                }
                 while (_imageSourceKeys.Count > maxKeep && _imageSourceKeys.First != null)
                 {
                     string oldestKey = _imageSourceKeys.First.Value;

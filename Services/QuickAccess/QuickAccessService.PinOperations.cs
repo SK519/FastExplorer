@@ -310,7 +310,7 @@ namespace FastExplorer.Services
 
         private static bool InvokeShellVerbOnPath(string path, string verb)
         {
-            if (!ShellComHelper.TryGetContextMenuForPaths(nint.Zero, [path], out nint pContextMenu, out var comObjectsToRelease, out var pidlsToFree))
+            if (!ShellComHelper.TryGetContextMenuForPaths(nint.Zero, new[] { path }, out nint pContextMenu, out var comObjectsToRelease, out var pidlsToFree))
             {
                 return false;
             }

@@ -123,8 +123,20 @@ namespace FastExplorer
             CancelSubfolderSearch();
             QuickAccessService.PinnedItemsChanged -= OnQuickAccessPinnedChanged;
             DisposeWatcher();
+            foreach (var item in _allItems)
+            {
+                if (item.AllowThumbnail && !item.IsDirectory)
+                {
+                    item.Icon = null;
+                }
+            }
             _allItems.Clear();
+            if (_allItems.Capacity > 1024)
+            {
+                _allItems.TrimExcess();
+            }
             Items.Clear();
+            Items.TrimExcess();
         }
     }
 }

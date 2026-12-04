@@ -279,7 +279,7 @@ namespace FastExplorer
         private void ContextMenuCurrentFolderProperties_Click(object sender, RoutedEventArgs e)
         {
             if (CurrentTab == null || CurrentTab.CurrentPath.Equals("ThisPC", StringComparison.OrdinalIgnoreCase)) return;
-            ShowPropertiesWindow([CurrentTab.CurrentPath]);
+            ShowPropertiesWindow(new[] { CurrentTab.CurrentPath });
         }
 
         private void ShowPropertiesWindow(IReadOnlyList<string> paths)

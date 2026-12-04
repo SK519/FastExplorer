@@ -48,6 +48,15 @@ namespace FastExplorer.Views.MainWindow.Preview
             CloseRequested?.Invoke(this, e);
         }
 
+        public void ClearPreview()
+        {
+            _previewCts?.Cancel();
+            _previewCts?.Dispose();
+            _previewCts = null;
+            _currentPreviewPath = null;
+            ResetPreviewControls();
+        }
+
         public void UpdatePreview(IReadOnlyList<FileItem>? selectedItems, string? currentFolderPath)
         {
             _previewCts?.Cancel();
@@ -92,6 +101,11 @@ namespace FastExplorer.Views.MainWindow.Preview
                     PreviewLargeImageIcon.Source = item.Icon;
                     PreviewLargeImageIcon.Visibility = Visibility.Visible;
                 }
+                else if (IconThumbnailService.DefaultFolderSource != null)
+                {
+                    PreviewLargeImageIcon.Source = IconThumbnailService.DefaultFolderSource;
+                    PreviewLargeImageIcon.Visibility = Visibility.Visible;
+                }
                 else if (IconThumbnailService.DefaultFolderBitmap != null)
                 {
                     PreviewLargeImageIcon.Visibility = Visibility.Visible;
@@ -132,12 +146,17 @@ namespace FastExplorer.Views.MainWindow.Preview
             ResetPreviewControls();
 
             PreviewLargeIconGrid.Visibility = Visibility.Visible;
-            var defaultFolder = IconThumbnailService.DefaultFolderBitmap;
-            if (defaultFolder != null)
+            if (IconThumbnailService.DefaultFolderSource != null)
+            {
+                PreviewLargeImageIcon.Source = IconThumbnailService.DefaultFolderSource;
+                PreviewLargeImageIcon.Visibility = Visibility.Visible;
+                PreviewLargeFontIcon.Visibility = Visibility.Collapsed;
+            }
+            else if (IconThumbnailService.DefaultFolderBitmap != null)
             {
                 PreviewLargeImageIcon.Visibility = Visibility.Visible;
                 PreviewLargeFontIcon.Visibility = Visibility.Collapsed;
-                _ = SetCopiedBitmapSafeAsync(PreviewLargeImageIcon, defaultFolder);
+                _ = SetCopiedBitmapSafeAsync(PreviewLargeImageIcon, IconThumbnailService.DefaultFolderBitmap);
             }
             else
             {
@@ -198,15 +217,28 @@ namespace FastExplorer.Views.MainWindow.Preview
                 PreviewItemModifiedText.Text = "-";
                 PreviewItemPathText.Text = folderPath;
 
-                var wslBmp = parts.Length <= 2
-                    ? (IconThumbnailService.DefaultWslBitmap ?? IconThumbnailService.DefaultFolderBitmap)
-                    : IconThumbnailService.DefaultFolderBitmap;
-                if (wslBmp != null)
+                var wslSource = parts.Length <= 2
+                    ? (IconThumbnailService.DefaultWslSource ?? IconThumbnailService.DefaultFolderSource)
+                    : IconThumbnailService.DefaultFolderSource;
+                if (wslSource != null)
                 {
                     PreviewLargeIconGrid.Visibility = Visibility.Visible;
+                    PreviewLargeImageIcon.Source = wslSource;
                     PreviewLargeImageIcon.Visibility = Visibility.Visible;
                     PreviewLargeFontIcon.Visibility = Visibility.Collapsed;
-                    _ = SetCopiedBitmapSafeAsync(PreviewLargeImageIcon, wslBmp);
+                }
+                else
+                {
+                    var wslBmp = parts.Length <= 2
+                        ? (IconThumbnailService.DefaultWslBitmap ?? IconThumbnailService.DefaultFolderBitmap)
+                        : IconThumbnailService.DefaultFolderBitmap;
+                    if (wslBmp != null)
+                    {
+                        PreviewLargeIconGrid.Visibility = Visibility.Visible;
+                        PreviewLargeImageIcon.Visibility = Visibility.Visible;
+                        PreviewLargeFontIcon.Visibility = Visibility.Collapsed;
+                        _ = SetCopiedBitmapSafeAsync(PreviewLargeImageIcon, wslBmp);
+                    }
                 }
                 return;
             }
@@ -234,9 +266,19 @@ namespace FastExplorer.Views.MainWindow.Preview
                 var bmp = IconThumbnailService.GetSoftwareBitmapForPath(folderPath, true, true);
                 if (bmp != null)
                 {
-                    PreviewLargeImageIcon.Visibility = Visibility.Visible;
-                    PreviewLargeFontIcon.Visibility = Visibility.Collapsed;
-                    _ = SetCopiedBitmapSafeAsync(PreviewLargeImageIcon, bmp);
+                    try
+                    {
+                        PreviewLargeImageIcon.Visibility = Visibility.Visible;
+                        PreviewLargeFontIcon.Visibility = Visibility.Collapsed;
+                        _ = SetCopiedBitmapSafeAsync(PreviewLargeImageIcon, bmp);
+                    }
+                    finally
+                    {
+                        if (!IconThumbnailService.IsSharedBitmap(bmp))
+                        {
+                            try { bmp.Dispose(); } catch { }
+                        }
+                    }
                 }
                 else
                 {

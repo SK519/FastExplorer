@@ -50,14 +50,35 @@ namespace FastExplorer
         public string? PendingSelectedItemName { get; set; }
         public event Action<NavigationTabItem, string>? ItemSelectionRequested;
 
+        private const int MaxHistoryStackEntries = 100;
+        private const int MaxFolderSelectionHistoryEntries = 200;
         private readonly Dictionary<string, string> _folderLastSelectedItem = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Queue<string> _folderLastSelectedOrder = new();
 
         public void RecordSelectedItem(string folderPath, string itemName)
         {
             if (!string.IsNullOrEmpty(folderPath) && !string.IsNullOrEmpty(itemName))
             {
+                if (!_folderLastSelectedItem.ContainsKey(folderPath))
+                {
+                    while (_folderLastSelectedItem.Count >= MaxFolderSelectionHistoryEntries && _folderLastSelectedOrder.Count > 0)
+                    {
+                        string oldest = _folderLastSelectedOrder.Dequeue();
+                        _folderLastSelectedItem.Remove(oldest);
+                    }
+                    _folderLastSelectedOrder.Enqueue(folderPath);
+                }
                 _folderLastSelectedItem[folderPath] = itemName;
             }
+        }
+
+        private static void PushHistoryStack(List<string> stack, string path)
+        {
+            while (stack.Count >= MaxHistoryStackEntries)
+            {
+                stack.RemoveAt(0);
+            }
+            stack.Add(path);
         }
 
         public string Header
@@ -260,7 +281,7 @@ namespace FastExplorer
 
             if (recordHistory && !string.IsNullOrEmpty(_currentPath) && !_currentPath.Equals(normalizedPath, StringComparison.OrdinalIgnoreCase))
             {
-                _backStack.Add(_currentPath);
+                PushHistoryStack(_backStack, _currentPath);
                 _forwardStack.Clear();
             }
 

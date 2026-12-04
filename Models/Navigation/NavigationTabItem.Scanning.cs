@@ -375,7 +375,12 @@ namespace FastExplorer
                 }
             }
             _allItems.Clear();
+            if (_allItems.Capacity > 1024)
+            {
+                _allItems.TrimExcess();
+            }
             Items.Clear();
+            Items.TrimExcess();
 
             string targetPath = CurrentPath;
             string? selectTargetName = PendingSelectedItemName;

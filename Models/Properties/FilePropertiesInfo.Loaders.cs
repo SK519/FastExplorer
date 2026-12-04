@@ -108,9 +108,9 @@ namespace FastExplorer
                     if (verifyResult != FastExplorer.Core.SignatureVerificationResult.NotSigned)
                     {
 #pragma warning disable SYSLIB0057
-                        var cert = System.Security.Cryptography.X509Certificates.X509Certificate.CreateFromSignedFile(filePath);
+                        using var cert = System.Security.Cryptography.X509Certificates.X509Certificate.CreateFromSignedFile(filePath);
 #pragma warning restore SYSLIB0057
-                        var cert2 = new System.Security.Cryptography.X509Certificates.X509Certificate2(cert);
+                        using var cert2 = new System.Security.Cryptography.X509Certificates.X509Certificate2(cert);
 
                         string signer = cert2.GetNameInfo(System.Security.Cryptography.X509Certificates.X509NameType.SimpleName, false) ?? cert2.Subject;
                         string algo = cert2.SignatureAlgorithm.FriendlyName ?? cert2.SignatureAlgorithm.Value ?? "SHA256";
@@ -151,7 +151,7 @@ namespace FastExplorer
                 _originalIsReadOnly = IsReadOnly;
                 _originalIsHidden = IsHidden;
 
-                StartFolderSizeCalculation([folderPath]);
+                StartFolderSizeCalculation(new[] { folderPath });
             }
             catch (Exception ex)
             {
@@ -352,20 +352,43 @@ namespace FastExplorer
             try
             {
                 bool isDir = TargetType == PropertyTargetType.Drive || TargetType == PropertyTargetType.SingleFolder;
-                var bmp = IconThumbnailService.GetSoftwareBitmapForPath(FullPath, isDirectory: isDir, large: true);
+                var bmp = await Task.Run(() => IconThumbnailService.GetSoftwareBitmapForPath(FullPath, isDirectory: isDir, large: true));
                 if (bmp != null)
                 {
                     try
                     {
-                        var source = new SoftwareBitmapSource();
-                        await source.SetBitmapAsync(bmp);
-                        Icon = source;
+                        var dq = _dispatcherQueue;
+                        if (dq == null || dq.HasThreadAccess)
+                        {
+                            var wb = IconThumbnailService.CreateWriteableBitmapFromSoftwareBitmap(bmp);
+                            if (wb != null) Icon = wb;
+                        }
+                        else
+                        {
+                            var tcs = new TaskCompletionSource();
+                            bool enqueued = dq.TryEnqueue(() =>
+                            {
+                                try
+                                {
+                                    var wb = IconThumbnailService.CreateWriteableBitmapFromSoftwareBitmap(bmp);
+                                    if (wb != null) Icon = wb;
+                                }
+                                finally
+                                {
+                                    tcs.TrySetResult();
+                                }
+                            });
+                            if (enqueued)
+                            {
+                                await tcs.Task;
+                            }
+                        }
                     }
                     finally
                     {
                         if (!IconThumbnailService.IsSharedBitmap(bmp))
                         {
-                            bmp.Dispose();
+                            try { bmp.Dispose(); } catch { }
                         }
                     }
                 }

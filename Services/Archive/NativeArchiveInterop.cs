@@ -216,6 +216,12 @@ namespace FastExplorer.Services
         private sealed record CachedArchiveListing(long Length, long LastWriteTicksUtc, List<NativeArchiveEntryDto> Entries);
         private static readonly ConcurrentDictionary<string, CachedArchiveListing> ListingCache = new(StringComparer.OrdinalIgnoreCase);
         private const int MaxCachedArchives = 8;
+        private const int MaxCachedTotalEntries = 100_000;
+
+        public static void ClearListingCache()
+        {
+            ListingCache.Clear();
+        }
 
         private static string? ConsumeNativeString(nint ptr)
         {
@@ -258,9 +264,14 @@ namespace FastExplorer.Services
                 }
 
                 var entries = JsonSerializer.Deserialize(json, NativeArchiveJsonContext.Default.ListNativeArchiveEntryDto);
-                if (entries != null)
+                if (entries != null && entries.Count <= MaxCachedTotalEntries)
                 {
-                    if (ListingCache.Count >= MaxCachedArchives)
+                    int currentTotal = 0;
+                    foreach (var item in ListingCache.Values)
+                    {
+                        currentTotal += item.Entries.Count;
+                    }
+                    if (ListingCache.Count >= MaxCachedArchives || currentTotal + entries.Count > MaxCachedTotalEntries)
                     {
                         ListingCache.Clear();
                     }

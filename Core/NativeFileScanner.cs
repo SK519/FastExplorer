@@ -424,7 +424,10 @@ namespace FastExplorer.Core
 
             string desc = extStr.Length > 1 ? $"{extStr[1..].ToUpperInvariant()} ファイル" : "ファイル";
             glyphIcon = "\uE7C3";
-            _dynamicFileInfoCache[extStr] = (desc, glyphIcon);
+            if (_dynamicFileInfoCache.Count < 1000)
+            {
+                _dynamicFileInfoCache[extStr] = (desc, glyphIcon);
+            }
             fileType = desc;
         }
 

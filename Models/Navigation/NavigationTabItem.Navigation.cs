@@ -15,7 +15,7 @@ namespace FastExplorer
             string leavingPath = _currentPath;
             if (!string.IsNullOrEmpty(_currentPath))
             {
-                _forwardStack.Add(_currentPath);
+                PushHistoryStack(_forwardStack, _currentPath);
             }
 
             string? selectTarget = DetermineChildOrLastSelectedItem(prev, leavingPath);
@@ -34,7 +34,7 @@ namespace FastExplorer
             _forwardStack.RemoveAt(_forwardStack.Count - 1);
             if (!string.IsNullOrEmpty(_currentPath))
             {
-                _backStack.Add(_currentPath);
+                PushHistoryStack(_backStack, _currentPath);
             }
 
             if (_folderLastSelectedItem.TryGetValue(next, out string? lastSel) && !string.IsNullOrEmpty(lastSel))

@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
 using FastExplorer.Core;
 using Windows.Graphics.Imaging;
 
@@ -12,27 +13,82 @@ namespace FastExplorer.Services
 {
     public sealed class OpenWithAppInfo
     {
+        private nint _assocHandlerPtr;
+
         public string DisplayName { get; init; } = "";
         public string AppPath { get; init; } = "";
         public string? IconPath { get; init; }
         public int IconIndex { get; init; }
         public bool IsRecommended { get; init; }
         public SoftwareBitmap? IconBitmap { get; set; }
-        public nint AssocHandlerPtr { get; init; }
+        internal string IconCacheKey { get; init; } = "";
+        public nint AssocHandlerPtr
+        {
+            get => Volatile.Read(ref _assocHandlerPtr);
+            init => _assocHandlerPtr = value;
+        }
+
+        internal void ReleaseResources()
+        {
+            var bmp = IconBitmap;
+            IconBitmap = null;
+            if (bmp != null && !IconThumbnailService.IsSharedBitmap(bmp))
+            {
+                try { bmp.Dispose(); } catch { }
+            }
+
+            nint ptr = Interlocked.Exchange(ref _assocHandlerPtr, nint.Zero);
+            if (ptr != nint.Zero)
+            {
+                try { Win32Interop.NativeCom.Release(ptr); } catch { }
+            }
+        }
     }
 
     public static class OpenWithService
     {
+        private const int MaxExtensionCacheEntries = 64;
+        private const int MaxAppIconCacheEntries = 200;
+
+        private static readonly object _cacheLock = new();
         private static readonly ConcurrentDictionary<string, List<OpenWithAppInfo>> _extensionAppsCache = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly LinkedList<string> _extensionCacheKeys = new();
+        private static readonly ConcurrentDictionary<string, Microsoft.UI.Xaml.Media.ImageSource> _appIconSourceCache = new(StringComparer.OrdinalIgnoreCase);
+        private static readonly LinkedList<string> _appIconCacheKeys = new();
 
         private static readonly HashSet<string> ExcludedExeNames = new(StringComparer.OrdinalIgnoreCase)
         {
             "fastexplorer.exe", "fastexplorer", "openwith.exe", "openwith", "rundll32.exe", "explorer.exe", "dllhost.exe", "svchost.exe", "msedgewebview2.exe", "msedgewebview2"
         };
 
+        private static string BuildAppIconKey(string? iconPath, int iconIndex, string? appPath)
+        {
+            if (!string.IsNullOrWhiteSpace(iconPath))
+            {
+                return $"{iconPath.Trim()}|{iconIndex}";
+            }
+            return !string.IsNullOrWhiteSpace(appPath) ? appPath.Trim() : string.Empty;
+        }
+
         public static void ClearCache()
         {
-            _extensionAppsCache.Clear();
+            List<List<OpenWithAppInfo>> allLists;
+            lock (_cacheLock)
+            {
+                allLists = _extensionAppsCache.Values.ToList();
+                _extensionAppsCache.Clear();
+                _extensionCacheKeys.Clear();
+                _appIconSourceCache.Clear();
+                _appIconCacheKeys.Clear();
+            }
+
+            foreach (var list in allLists)
+            {
+                foreach (var app in list)
+                {
+                    app.ReleaseResources();
+                }
+            }
         }
 
         public static IReadOnlyList<OpenWithAppInfo> GetOpenWithApps(string filePath)
@@ -48,8 +104,100 @@ namespace FastExplorer.Services
             }
 
             var appList = QueryOpenWithAppsInternal(extension);
-            _extensionAppsCache[extension] = appList;
+            List<OpenWithAppInfo>? evictedList = null;
+
+            lock (_cacheLock)
+            {
+                if (_extensionAppsCache.TryGetValue(extension, out var existing))
+                {
+                    evictedList = appList;
+                    return existing;
+                }
+
+                while (_extensionCacheKeys.Count >= MaxExtensionCacheEntries && _extensionCacheKeys.First != null)
+                {
+                    string oldestExt = _extensionCacheKeys.First.Value;
+                    _extensionCacheKeys.RemoveFirst();
+                    if (_extensionAppsCache.TryRemove(oldestExt, out var removed))
+                    {
+                        evictedList = removed;
+                    }
+                }
+
+                _extensionAppsCache[extension] = appList;
+                _extensionCacheKeys.AddLast(extension);
+            }
+
+            if (evictedList != null)
+            {
+                foreach (var app in evictedList)
+                {
+                    app.ReleaseResources();
+                }
+            }
+
             return appList;
+        }
+
+        /// <summary>
+        /// UI スレッドからアプリアイコンの共有 ImageSource を取得または生成し、元 SoftwareBitmap を解放する。
+        /// </summary>
+        public static Microsoft.UI.Xaml.Media.ImageSource? GetOrCreateAppIconSource(OpenWithAppInfo app)
+        {
+            if (app == null) return null;
+
+            string key = !string.IsNullOrEmpty(app.IconCacheKey)
+                ? app.IconCacheKey
+                : BuildAppIconKey(app.IconPath, app.IconIndex, app.AppPath);
+
+            if (!string.IsNullOrEmpty(key) && _appIconSourceCache.TryGetValue(key, out var cached))
+            {
+                var leftover = app.IconBitmap;
+                app.IconBitmap = null;
+                if (leftover != null && !IconThumbnailService.IsSharedBitmap(leftover))
+                {
+                    try { leftover.Dispose(); } catch { }
+                }
+                return cached;
+            }
+
+            SoftwareBitmap? bmp = app.IconBitmap;
+            app.IconBitmap = null;
+            bmp ??= ExtractAppIcon(app.IconPath, app.IconIndex, app.AppPath);
+            if (bmp == null) return null;
+
+            try
+            {
+                var wb = IconThumbnailService.CreateWriteableBitmapFromSoftwareBitmap(bmp);
+                if (wb != null && !string.IsNullOrEmpty(key))
+                {
+                    lock (_cacheLock)
+                    {
+                        if (_appIconSourceCache.TryGetValue(key, out var existing))
+                        {
+                            return existing;
+                        }
+
+                        while (_appIconCacheKeys.Count >= MaxAppIconCacheEntries && _appIconCacheKeys.First != null)
+                        {
+                            string oldestKey = _appIconCacheKeys.First.Value;
+                            _appIconCacheKeys.RemoveFirst();
+                            _appIconSourceCache.TryRemove(oldestKey, out _);
+                        }
+
+                        _appIconSourceCache[key] = wb;
+                        _appIconCacheKeys.AddLast(key);
+                    }
+                }
+                return wb;
+            }
+            finally
+            {
+                if (!IconThumbnailService.IsSharedBitmap(bmp))
+                {
+                    try { bmp.Dispose(); } catch { }
+                }
+            }
         }
 
         private static List<OpenWithAppInfo> QueryOpenWithAppsInternal(string extension)
@@ -127,7 +275,10 @@ namespace FastExplorer.Services
                     continue;
                 }
 
-                var iconBmp = ExtractAppIcon(iconPath, iconIndex, appPath);
+                string iconKey = BuildAppIconKey(iconPath, iconIndex, appPath);
+                var iconBmp = (!string.IsNullOrEmpty(iconKey) && _appIconSourceCache.ContainsKey(iconKey))
+                    ? null
+                    : ExtractAppIcon(iconPath, iconIndex, appPath);
 
                 results.Add(new OpenWithAppInfo
                 {
@@ -137,6 +288,7 @@ namespace FastExplorer.Services
                     IconIndex = iconIndex,
                     IsRecommended = isRecommended,
                     IconBitmap = iconBmp,
+                    IconCacheKey = iconKey,
                     AssocHandlerPtr = pHandler
                 });
             }
@@ -197,14 +349,18 @@ namespace FastExplorer.Services
             if (string.IsNullOrEmpty(displayName) || IsExcludedApp(exePath, displayName)) return;
             if (!seenKeys.Add(exePath) || !seenNames.Add(displayName)) return;
 
-            var iconBmp = ExtractAppIcon(null, 0, exePath);
+            string iconKey = BuildAppIconKey(null, 0, exePath);
+            var iconBmp = (!string.IsNullOrEmpty(iconKey) && _appIconSourceCache.ContainsKey(iconKey))
+                ? null
+                : ExtractAppIcon(null, 0, exePath);
 
             results.Add(new OpenWithAppInfo
             {
                 DisplayName = displayName,
                 AppPath = exePath,
                 IsRecommended = true,
-                IconBitmap = iconBmp
+                IconBitmap = iconBmp,
+                IconCacheKey = iconKey
             });
         }
 

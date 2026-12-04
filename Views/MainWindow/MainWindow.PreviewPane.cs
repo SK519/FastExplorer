@@ -43,6 +43,7 @@ namespace FastExplorer
                         PreviewSplitterColumn.Width = new GridLength(0, GridUnitType.Pixel);
                         PreviewPane.Visibility = Visibility.Collapsed;
                         PreviewSplitter.Visibility = Visibility.Collapsed;
+                        PreviewPane.ClearPreview();
                         ActionToolbar?.UpdatePreviewButtonVisual(false);
                     }
                 }

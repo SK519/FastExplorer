@@ -43,7 +43,7 @@ namespace FastExplorer
                 Win32Interop.GetCursorPos(out var pt);
                 var screenPoint = new Windows.Foundation.Point(pt.X, pt.Y);
                 var hwnd = WindowHandle;
-                ShellContextMenuService.ShowContextMenuAsync(hwnd, [path], screenPoint, isShift: true);
+                ShellContextMenuService.ShowContextMenuAsync(hwnd, new[] { path }, screenPoint, isShift: true);
                 return;
             }
 

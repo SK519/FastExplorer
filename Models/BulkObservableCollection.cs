@@ -24,6 +24,10 @@ namespace FastExplorer
             CheckReentrancy();
 
             int initialCount = Items.Count;
+            if (Items is List<T> list && items is ICollection<T> col)
+            {
+                list.EnsureCapacity(initialCount + col.Count);
+            }
             _suppressNotification = true;
             try
             {
@@ -60,6 +64,10 @@ namespace FastExplorer
             try
             {
                 Items.Clear();
+                if (Items is List<T> list)
+                {
+                    list.EnsureCapacity(itemList.Count);
+                }
                 foreach (var item in itemList)
                 {
                     Items.Add(item);
@@ -71,6 +79,14 @@ namespace FastExplorer
                 OnPropertyChanged(new PropertyChangedEventArgs(nameof(Count)));
                 OnPropertyChanged(new PropertyChangedEventArgs("Item[]"));
                 OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+            }
+        }
+
+        public void TrimExcess()
+        {
+            if (Items is List<T> list && list.Capacity > 1024 && list.Count < list.Capacity / 2)
+            {
+                list.TrimExcess();
             }
         }
 

@@ -18,9 +18,11 @@ namespace FastExplorer
         public ObservableCollection<FileItem> SidebarItems { get; } = [];
         public int TabCount => MainTabView?.TabItems?.Count ?? _tabs.Count;
         private bool _isInitialized;
+        private readonly bool _createInitialTab;
 
         public MainWindow(bool createInitialTab = true, string? initialPath = null, string? selectItemName = null)
         {
+            _createInitialTab = createInitialTab;
             // タイトルバーをコンテンツ内に拡張し、カスタムドラッグ領域を登録
             this.ExtendsContentIntoTitleBar = true;
 
@@ -33,23 +35,7 @@ namespace FastExplorer
 
             // アイコンサービス初期化 (Sidebar構築前にDispatcherQueueを確実に登録)
             IconThumbnailService.Instance.Initialize(this.DispatcherQueue);
-            IconThumbnailService.Instance.DefaultIconsInitialized += () =>
-            {
-                if (MainTabView?.TabItems != null)
-                {
-                    foreach (var tabItem in MainTabView.TabItems.OfType<TabViewItem>())
-                    {
-                        if (tabItem.DataContext is NavigationTabItem navTab)
-                        {
-                            tabItem.IconSource = IconThumbnailService.GetIconSourceForNavigationPath(navTab.CurrentPath);
-                        }
-                    }
-                }
-                foreach (var sItem in SidebarItems)
-                {
-                    IconThumbnailService.Instance.ApplyImmediateDefaultIcon(sItem);
-                }
-            };
+            IconThumbnailService.Instance.DefaultIconsInitialized += OnDefaultIconsInitialized;
 
             // タイトルバーテーマ・全体テーマ設定
             ApplyTheme(ConfigService.Current.Ui.Theme);
@@ -70,20 +56,8 @@ namespace FastExplorer
                 }
                 AppWindow.Resize(new Windows.Graphics.SizeInt32(980, 680));
             }
-            this.Closed += (s, e) =>
-            {
-                if (createInitialTab) SaveWindowState();
-                NetworkLocationService.Instance.NetworkLocationChanged -= OnNetworkLocationChanged;
-                _wallpaperEvalCts?.Cancel();
-                _shellPrefetchCts?.Cancel();
-                _shellMenuLoadCts?.Cancel();
-                UninstallMouseHook();
-                RemoveContextMenuWindowSubclass();
-                CancelSubmenuOpen();
-                _submenuCloseCheckTimer?.Stop();
-                _activeShellSession?.Dispose();
-                _activeShellSession = null;
-            };
+            AttachMinimizeMemoryTrim();
+            this.Closed += MainWindow_Closed;
 
             // サイドバー構築
             InitializeSidebar();
@@ -143,6 +117,100 @@ namespace FastExplorer
             TriggerStartupUpdateCheck();
         }
 
+        private void OnDefaultIconsInitialized()
+        {
+            if (MainTabView?.TabItems != null)
+            {
+                foreach (var tabItem in MainTabView.TabItems.OfType<TabViewItem>())
+                {
+                    if (tabItem.DataContext is NavigationTabItem navTab)
+                    {
+                        tabItem.IconSource = IconThumbnailService.GetIconSourceForNavigationPath(navTab.CurrentPath);
+                    }
+                }
+            }
+            foreach (var sItem in SidebarItems)
+            {
+                IconThumbnailService.Instance.ApplyImmediateDefaultIcon(sItem);
+            }
+        }
+
+        public void RebindStaticCallbacks()
+        {
+            FileOperationService.DefaultOwnerHwnd = this.WindowHandle;
+            FileOperationService.ConflictResolver = ShowFileConflictDialogAsync;
+            FileItem.ItemSelectionChanged = (item, isSelected) => SyncItemSelection(item, isSelected);
+            FileItem.SelectionVisualsCallback = () => RequestSelectionVisualsUpdate();
+        }
+
+        private void MainWindow_Closed(object sender, WindowEventArgs args)
+        {
+            if (_createInitialTab) SaveWindowState();
+
+            IconThumbnailService.Instance.DefaultIconsInitialized -= OnDefaultIconsInitialized;
+            NetworkLocationService.Instance.NetworkLocationChanged -= OnNetworkLocationChanged;
+            FilePropertiesInfo.FilePropertiesChanged -= OnFilePropertiesChanged;
+            FileOperationService.ClipboardStateChanged -= OnClipboardStateChanged;
+            QuickAccessService.PinnedItemsChanged -= OnQuickAccessPinnedItemsChanged;
+            QuickAccessService.RecentItemsChanged -= OnQuickAccessRecentItemsChanged;
+            QuickAccessService.PinnedItemsChanged -= OnQuickAccessPinnedItemsForHomeChanged;
+            SystemIntegrationService.WinEHotKeyPressed -= OnWinEHotKeyPressed;
+
+            RemoveMainWindowSubclass();
+
+            var remainingWindow = App.OpenWindows.LastOrDefault(w => !ReferenceEquals(w, this));
+            if (remainingWindow != null)
+            {
+                remainingWindow.RebindStaticCallbacks();
+            }
+            else
+            {
+                FileItem.ItemSelectionChanged = null;
+                FileItem.SelectionVisualsCallback = null;
+                FileOperationService.ConflictResolver = null;
+            }
+
+            _wallpaperEvalCts?.Cancel();
+            _wallpaperEvalCts?.Dispose();
+            _wallpaperEvalCts = null;
+
+            _shellPrefetchCts?.Cancel();
+            _shellPrefetchCts?.Dispose();
+            _shellPrefetchCts = null;
+
+            _shellMenuLoadCts?.Cancel();
+            _shellMenuLoadCts?.Dispose();
+            _shellMenuLoadCts = null;
+
+            ClearShellPrefetchCache();
+
+            UninstallMouseHook();
+            RemoveContextMenuWindowSubclass();
+            CancelSubmenuOpen();
+            _submenuCloseCheckTimer?.Stop();
+            _activeShellSession?.Dispose();
+            _activeShellSession = null;
+
+            ResetTabHoverTimer();
+            PreviewPane?.ClearPreview();
+
+            if (FileListView != null) FileListView.ItemsSource = null;
+            if (FileGridView != null) FileGridView.ItemsSource = null;
+
+            foreach (var navTab in _tabs.ToList())
+            {
+                UnhookTabEvents(navTab);
+                navTab.Dispose();
+            }
+            _tabs.Clear();
+            SidebarItems.Clear();
+
+            if (remainingWindow == null)
+            {
+                ClearWallpaperVisuals(clearStaticCache: true);
+            }
+        }
+
         private void OnNetworkLocationChanged()
         {
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
@@ -176,8 +244,15 @@ namespace FastExplorer
             });
         }
 
+        private static int _backgroundWarmupStarted;
+
         private void TriggerBackgroundWarmup()
         {
+            if (System.Threading.Interlocked.Exchange(ref _backgroundWarmupStarted, 1) != 0)
+            {
+                return;
+            }
+
             var warmupThread = new System.Threading.Thread(() =>
             {
                 try
@@ -191,14 +266,8 @@ namespace FastExplorer
                     {
                         // 1. 新規作成テンプレートの一覧走査とアイコン事前キャッシュ
                         var templates = ShellNewService.GetShellNewTemplates();
-                        foreach (var t in templates)
-                        {
-                            if (!string.IsNullOrEmpty(t.Extension))
-                            {
-                                IconThumbnailService.GetSoftwareBitmapForExtension(t.Extension);
-                            }
-                        }
-                        IconThumbnailService.GetSoftwareBitmapForExtension(".txt");
+                        IconThumbnailService.Instance.WarmupExtensionIcons(
+                            templates.Select(t => t.Extension).Where(e => !string.IsNullOrEmpty(e)).Append(".txt"));
 
                         // 2. OpenWithService の軽量事前キャッシュ
                         OpenWithService.GetOpenWithApps("dummy.txt");
