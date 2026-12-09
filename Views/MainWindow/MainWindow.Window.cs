@@ -288,6 +288,7 @@ namespace FastExplorer
             {
                 try
                 {
+                    System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
                     GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
                     using var proc = Process.GetCurrentProcess();
                     Win32Interop.SetProcessWorkingSetSize(proc.Handle, (nint)(-1), (nint)(-1));

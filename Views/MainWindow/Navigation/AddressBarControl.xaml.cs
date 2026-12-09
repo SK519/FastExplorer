@@ -17,8 +17,11 @@ namespace FastExplorer.Views.MainWindow.Navigation
         public static long LastAddressCommittedTimestamp { get; set; }
 
         private readonly ObservableCollection<TypedPathSuggestionItem> _suggestions = [];
+        private readonly ObservableCollection<string> _searchHistorySuggestions = [];
         private TypedPathSuggestionItem? _selectedSuggestion;
         private bool _isNavigatingWithArrows;
+        private bool _suppressSearchTextChanged;
+        private bool _isDeletingSearchHistory;
 
         public event RoutedEventHandler? BackRequested;
         public event RoutedEventHandler? ForwardRequested;
@@ -26,7 +29,10 @@ namespace FastExplorer.Views.MainWindow.Navigation
         public event RoutedEventHandler? RefreshRequested;
         public event RoutedEventHandler? SettingsRequested;
         public event Action<string>? SearchFilterChanged;
+        public event Action<string>? SearchSubmitted;
         public event Action? SearchFilterEscaped;
+        public event Action? SearchStopRequested;
+        public event Action<bool>? SearchBoxFocusChanged;
         public event Action? AddressInputRequested;
         public event Action<string>? AddressNavigateRequested;
         public event Action<BreadcrumbItem>? BreadcrumbItemClicked;
@@ -41,6 +47,7 @@ namespace FastExplorer.Views.MainWindow.Navigation
         {
             this.InitializeComponent();
             AddressSuggestBox.ItemsSource = _suggestions;
+            SearchFilterBox.ItemsSource = _searchHistorySuggestions;
 
             this.Loaded += (s, e) =>
             {
@@ -105,7 +112,37 @@ namespace FastExplorer.Views.MainWindow.Navigation
 
         public void SetSearchFilterText(string text)
         {
-            SearchFilterBox.Text = text;
+            string target = text ?? string.Empty;
+            if (string.Equals(SearchFilterBox.Text, target, StringComparison.Ordinal)) return;
+            _suppressSearchTextChanged = true;
+            try
+            {
+                SearchFilterBox.Text = target;
+            }
+            finally
+            {
+                _suppressSearchTextChanged = false;
+            }
+        }
+
+        public void SetSearchScopePlaceholder(string scopeName)
+        {
+            if (SearchFilterBox == null) return;
+            SearchFilterBox.PlaceholderText = string.IsNullOrWhiteSpace(scopeName)
+                ? "検索 (Ctrl+F)..."
+                : $"{scopeName} の検索 (Ctrl+F)...";
+        }
+
+        public void SetSearchInProgress(bool isSearching)
+        {
+            if (SearchProgressRing != null)
+            {
+                SearchProgressRing.IsActive = isSearching;
+            }
+            if (SearchStatusPanel != null)
+            {
+                SearchStatusPanel.Visibility = isSearching ? Visibility.Visible : Visibility.Collapsed;
+            }
         }
 
         public string GetSearchFilterText() => SearchFilterBox.Text;
@@ -113,7 +150,11 @@ namespace FastExplorer.Views.MainWindow.Navigation
         public void FocusSearchBox()
         {
             SearchFilterBox.Focus(FocusState.Programmatic);
-            SearchFilterBox.SelectAll();
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                var tb = Helpers.VisualTreeExtensions.FindDescendant<TextBox>(SearchFilterBox);
+                tb?.SelectAll();
+            });
         }
 
         public void SwitchToAddressInput(string currentPath)
@@ -211,23 +252,143 @@ namespace FastExplorer.Views.MainWindow.Navigation
             }
         }
 
-        private void SearchFilterBox_TextChanged(object sender, TextChangedEventArgs e)
+        private void SearchFilterBox_TextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
         {
-            SearchFilterChanged?.Invoke(SearchFilterBox.Text);
+            if (_suppressSearchTextChanged) return;
+
+            if (args.Reason == AutoSuggestionBoxTextChangeReason.UserInput)
+            {
+                UpdateSearchHistorySuggestions(sender.Text);
+                SearchFilterChanged?.Invoke(sender.Text);
+            }
+            else if (args.Reason == AutoSuggestionBoxTextChangeReason.ProgrammaticChange && string.IsNullOrEmpty(sender.Text))
+            {
+                // クリアボタン (X) 押下時もフィルタ解除
+                SearchFilterChanged?.Invoke(string.Empty);
+            }
+        }
+
+        private void SearchFilterBox_QuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
+        {
+            LastAddressCommittedTimestamp = Stopwatch.GetTimestamp();
+            if (_isDeletingSearchHistory) return;
+
+            string query = (args.ChosenSuggestion as string) ?? args.QueryText ?? sender.Text ?? string.Empty;
+            if (!string.IsNullOrWhiteSpace(query))
+            {
+                SearchHistoryService.AddQuery(query);
+            }
+            SearchSubmitted?.Invoke(query);
+        }
+
+        private void SearchFilterBox_SuggestionChosen(AutoSuggestBox sender, AutoSuggestBoxSuggestionChosenEventArgs args)
+        {
+            if (_isDeletingSearchHistory) return;
+            if (args.SelectedItem is string chosen)
+            {
+                SetSearchFilterText(chosen);
+                SearchFilterChanged?.Invoke(chosen);
+            }
+        }
+
+        private void SearchFilterBox_GotFocus(object sender, RoutedEventArgs e)
+        {
+            UpdateSearchHistorySuggestions(SearchFilterBox.Text);
+            if (_searchHistorySuggestions.Count > 0 && string.IsNullOrEmpty(SearchFilterBox.Text))
+            {
+                SearchFilterBox.IsSuggestionListOpen = true;
+            }
+            SearchBoxFocusChanged?.Invoke(true);
+        }
+
+        private void SearchFilterBox_LostFocus(object sender, RoutedEventArgs e)
+        {
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_isDeletingSearchHistory) return;
+
+                if (this.XamlRoot != null)
+                {
+                    var focused = FocusManager.GetFocusedElement(this.XamlRoot) as DependencyObject;
+                    if (focused != null &&
+                        (focused == SearchFilterBox ||
+                         Helpers.VisualTreeExtensions.FindParent<AutoSuggestBox>(focused) == SearchFilterBox ||
+                         Helpers.VisualTreeExtensions.FindParent<FlyoutPresenter>(focused) != null ||
+                         Helpers.VisualTreeExtensions.FindParent<MenuFlyoutPresenter>(focused) != null ||
+                         Helpers.VisualTreeExtensions.FindParent<SearchFilterBarControl>(focused) != null))
+                    {
+                        return;
+                    }
+                }
+                SearchBoxFocusChanged?.Invoke(false);
+            });
+        }
+
+        private void SearchStopButton_Click(object sender, RoutedEventArgs e)
+        {
+            SearchStopRequested?.Invoke();
+        }
+
+        private void UpdateSearchHistorySuggestions(string? query)
+        {
+            var history = SearchHistoryService.GetHistory();
+            _searchHistorySuggestions.Clear();
+            if (history == null || history.Count == 0) return;
+
+            string q = (query ?? string.Empty).Trim();
+            foreach (var entry in history)
+            {
+                if (string.IsNullOrEmpty(q) || entry.Contains(q, StringComparison.OrdinalIgnoreCase))
+                {
+                    _searchHistorySuggestions.Add(entry);
+                }
+            }
+        }
+
+        private void DeleteSearchHistory_PointerPressed(object sender, PointerRoutedEventArgs e)
+        {
+            e.Handled = true;
+            ExecuteDeleteSearchHistory(sender);
+        }
+
+        private void DeleteSearchHistory_Click(object sender, RoutedEventArgs e)
+        {
+            ExecuteDeleteSearchHistory(sender);
+        }
+
+        private void ExecuteDeleteSearchHistory(object sender)
+        {
+            if (sender is Button btn && btn.Tag is string query)
+            {
+                _isDeletingSearchHistory = true;
+                try
+                {
+                    SearchHistoryService.RemoveQuery(query);
+                    _searchHistorySuggestions.Remove(query);
+                    SearchFilterBox.IsSuggestionListOpen = _searchHistorySuggestions.Count > 0;
+                }
+                finally
+                {
+                    DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                    {
+                        _isDeletingSearchHistory = false;
+                    });
+                }
+            }
         }
 
         private void SearchFilterBox_KeyDown(object sender, KeyRoutedEventArgs e)
         {
             if (e.Key == Windows.System.VirtualKey.Escape)
             {
-                SearchFilterBox.Text = string.Empty;
+                SetSearchFilterText(string.Empty);
+                SearchFilterBox.IsSuggestionListOpen = false;
                 SearchFilterEscaped?.Invoke();
                 e.Handled = true;
             }
             else if (e.Key == Windows.System.VirtualKey.Enter)
             {
                 LastAddressCommittedTimestamp = Stopwatch.GetTimestamp();
-                e.Handled = true;
             }
         }
 

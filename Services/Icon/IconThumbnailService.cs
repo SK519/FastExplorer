@@ -19,6 +19,8 @@ namespace FastExplorer.Services
         private readonly ConcurrentDictionary<string, Microsoft.UI.Xaml.Media.ImageSource> _thumbnailSourceCache = new(StringComparer.OrdinalIgnoreCase);
         private readonly LinkedList<string> _imageSourceKeys = new();
         private readonly LinkedList<string> _thumbnailSourceKeys = new();
+        private readonly Dictionary<string, LinkedListNode<string>> _imageSourceNodes = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, LinkedListNode<string>> _thumbnailSourceNodes = new(StringComparer.OrdinalIgnoreCase);
         private readonly object _lruLock = new();
         private const int MaxCacheEntries = 500;
         private const int MaxThumbnailCacheEntries = 240;
@@ -498,11 +500,13 @@ namespace FastExplorer.Services
             string key = GetCacheKey(item);
             if (_thumbnailSourceCache.TryGetValue(key, out var cachedThumbSource))
             {
+                TouchThumbnailKey(key);
                 item.Icon = cachedThumbSource;
                 return;
             }
             if (_imageSourceCache.TryGetValue(key, out var cachedSource))
             {
+                TouchImageKey(key);
                 item.Icon = cachedSource;
                 return;
             }

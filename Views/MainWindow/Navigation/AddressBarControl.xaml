@@ -53,6 +53,22 @@
                     </Button>
                 </Grid>
             </DataTemplate>
+            <DataTemplate x:Key="SearchHistoryItemTemplate" x:DataType="x:String">
+                <Grid Padding="4,3" ColumnSpacing="8" HorizontalAlignment="Stretch">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <FontIcon Grid.Column="0" Glyph="&#xE81C;" FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="1" Text="{x:Bind}" FontSize="12.5" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
+                    <Button Grid.Column="2" Click="DeleteSearchHistory_Click" PointerPressed="DeleteSearchHistory_PointerPressed"
+                            Tag="{x:Bind}" IsTabStop="False" Style="{StaticResource BreadcrumbArrowButtonStyle}"
+                            Width="22" Height="22" Padding="0" ToolTipService.ToolTip="検索履歴から削除" VerticalAlignment="Center">
+                        <FontIcon Glyph="&#xE711;" FontSize="9" Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
+                    </Button>
+                </Grid>
+            </DataTemplate>
         </ResourceDictionary>
     </UserControl.Resources>
 
@@ -63,7 +79,7 @@
             <ColumnDefinition Width="Auto"/>
             <ColumnDefinition Width="Auto"/>
             <ColumnDefinition Width="*"/>
-            <ColumnDefinition Width="240"/>
+            <ColumnDefinition Width="280"/>
             <ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
         <Button x:Name="BackButton" Grid.Column="0" Click="BackButton_Click" ToolTipService.ToolTip="戻る (Alt+Left)"><FontIcon FontFamily="{StaticResource SymbolThemeFontFamily}" Glyph="&#xE72B;" FontSize="13"/></Button>
@@ -100,7 +116,36 @@
                 <FontIcon Glyph="&#xE70D;" FontSize="9" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
             </Button>
         </Grid>
-        <TextBox x:Name="SearchFilterBox" Grid.Column="5" Height="34" VerticalAlignment="Center" TextChanged="SearchFilterBox_TextChanged" KeyDown="SearchFilterBox_KeyDown" PlaceholderText="フィルター検索 (Ctrl+F)..."/>
+        <Grid Grid.Column="5" VerticalAlignment="Center" ColumnSpacing="4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <AutoSuggestBox x:Name="SearchFilterBox" Grid.Column="0" Height="34" VerticalAlignment="Center"
+                            QueryIcon="Find"
+                            PlaceholderText="検索 (Ctrl+F)..."
+                            ItemTemplate="{StaticResource SearchHistoryItemTemplate}"
+                            UpdateTextOnSelect="True"
+                            TextChanged="SearchFilterBox_TextChanged"
+                            QuerySubmitted="SearchFilterBox_QuerySubmitted"
+                            SuggestionChosen="SearchFilterBox_SuggestionChosen"
+                            KeyDown="SearchFilterBox_KeyDown"
+                            GotFocus="SearchFilterBox_GotFocus"
+                            LostFocus="SearchFilterBox_LostFocus">
+                <AutoSuggestBox.Resources>
+                    <SolidColorBrush x:Key="AutoSuggestBoxSuggestionsListBackground" Color="{ThemeResource SolidBackgroundFillColorBase}"/>
+                    <SolidColorBrush x:Key="AutoSuggestBoxSuggestionsListBorderBrush" Color="{ThemeResource CardStrokeColorDefaultBrush}"/>
+                </AutoSuggestBox.Resources>
+            </AutoSuggestBox>
+            <StackPanel x:Name="SearchStatusPanel" Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" Visibility="Collapsed">
+                <ProgressRing x:Name="SearchProgressRing" Width="16" Height="16" IsActive="False" VerticalAlignment="Center"/>
+                <Button x:Name="SearchStopButton" Width="26" Height="28" Padding="0"
+                        Background="Transparent" BorderThickness="0" CornerRadius="4"
+                        Click="SearchStopButton_Click" ToolTipService.ToolTip="検索を停止">
+                    <FontIcon Glyph="&#xE71A;" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                </Button>
+            </StackPanel>
+        </Grid>
         <StackPanel Grid.Column="6" Orientation="Horizontal" Spacing="6">
             <Button x:Name="UpdateAvailableButton" Click="UpdateAvailableButton_Click"
                     Height="34" Padding="10,0"

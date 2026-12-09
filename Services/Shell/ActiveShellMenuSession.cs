@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
 using FastExplorer.Core;
 
 namespace FastExplorer.Services
@@ -90,14 +92,73 @@ namespace FastExplorer.Services
             }
         }
 
+        private sealed record StaExtractWorkItem(
+            nint Hwnd,
+            List<string> Paths,
+            CancellationToken Token,
+            System.Threading.Tasks.TaskCompletionSource<List<ExtractedShellItem>> Tcs);
+
+        private static readonly BlockingCollection<StaExtractWorkItem> _staWorkQueue = new();
+        private static int _staWorkerStarted;
+
+        private static void EnsureStaWorkerStarted()
+        {
+            if (Volatile.Read(ref _staWorkerStarted) != 0) return;
+            if (Interlocked.Exchange(ref _staWorkerStarted, 1) != 0) return;
+
+            var thread = new Thread(() =>
+            {
+                Win32Interop.OleInitialize(nint.Zero);
+                try
+                {
+                    foreach (var work in _staWorkQueue.GetConsumingEnumerable())
+                    {
+                        if (work.Token.IsCancellationRequested)
+                        {
+                            work.Tcs.TrySetResult(new List<ExtractedShellItem>());
+                            continue;
+                        }
+
+                        try
+                        {
+                            using var session = new ActiveShellMenuSession(work.Hwnd);
+                            if (session.Build(work.Paths))
+                            {
+                                work.Tcs.TrySetResult(new List<ExtractedShellItem>(session.ExtractedItems));
+                            }
+                            else
+                            {
+                                work.Tcs.TrySetResult(new List<ExtractedShellItem>());
+                            }
+                        }
+                        catch
+                        {
+                            work.Tcs.TrySetResult(new List<ExtractedShellItem>());
+                        }
+                    }
+                }
+                finally
+                {
+                    Win32Interop.OleUninitialize();
+                }
+            })
+            {
+                IsBackground = true,
+                Name = "ShellMenuExtractStaWorker",
+                Priority = ThreadPriority.BelowNormal
+            };
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+        }
+
         /// <summary>
-        /// 専用バックグラウンド STA スレッド上で OS シェルコンテキストメニュー項目を非同期抽出し、
+        /// 共有バックグラウンド STA ワーカースレッド上で OS シェルコンテキストメニュー項目を非同期抽出し、
         /// COM リソースを同一 STA スレッド上で確実に解放してからスナップショットを返す。
         /// </summary>
         public static System.Threading.Tasks.Task<List<ExtractedShellItem>> ExtractItemsOnStaAsync(
             nint hwnd,
             IReadOnlyList<string> filePaths,
-            System.Threading.CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default)
         {
             var tcs = new System.Threading.Tasks.TaskCompletionSource<List<ExtractedShellItem>>(
                 System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
@@ -108,45 +169,8 @@ namespace FastExplorer.Services
                 return tcs.Task;
             }
 
-            var capturedPaths = filePaths.ToList();
-            var thread = new System.Threading.Thread(() =>
-            {
-                if (cancellationToken.IsCancellationRequested)
-                {
-                    tcs.TrySetResult(new List<ExtractedShellItem>());
-                    return;
-                }
-
-                Win32Interop.OleInitialize(nint.Zero);
-                try
-                {
-                    using var session = new ActiveShellMenuSession(hwnd);
-                    if (session.Build(capturedPaths))
-                    {
-                        tcs.TrySetResult(new List<ExtractedShellItem>(session.ExtractedItems));
-                    }
-                    else
-                    {
-                        tcs.TrySetResult(new List<ExtractedShellItem>());
-                    }
-                }
-                catch
-                {
-                    tcs.TrySetResult(new List<ExtractedShellItem>());
-                }
-                finally
-                {
-                    Win32Interop.OleUninitialize();
-                }
-            })
-            {
-                IsBackground = true,
-                Name = "ShellMenuExtractStaThread",
-                Priority = System.Threading.ThreadPriority.BelowNormal
-            };
-            thread.SetApartmentState(System.Threading.ApartmentState.STA);
-            thread.Start();
-
+            EnsureStaWorkerStarted();
+            _staWorkQueue.Add(new StaExtractWorkItem(hwnd, filePaths.ToList(), cancellationToken, tcs));
             return tcs.Task;
         }
 

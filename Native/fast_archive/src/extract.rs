@@ -28,7 +28,7 @@ pub fn extract_all(
         }
         ArchiveKind::TarGz => {
             let f = File::open(archive_path).map_err(|e| (FA_ERR_IO, e.to_string()))?;
-            extract_tar_all(flate2::read::GzDecoder::new(f), dest_dir, ctx)
+            extract_tar_all(flate2::read::MultiGzDecoder::new(f), dest_dir, ctx)
         }
         ArchiveKind::TarBz2 => {
             let f = File::open(archive_path).map_err(|e| (FA_ERR_IO, e.to_string()))?;
@@ -46,7 +46,7 @@ pub fn extract_all(
         }
         ArchiveKind::Gz => {
             let f = File::open(archive_path).map_err(|e| (FA_ERR_IO, e.to_string()))?;
-            extract_single_stream(archive_path, flate2::read::GzDecoder::new(f), dest_dir, ctx)
+            extract_single_stream(archive_path, flate2::read::MultiGzDecoder::new(f), dest_dir, ctx)
         }
         ArchiveKind::Bz2 => {
             let f = File::open(archive_path).map_err(|e| (FA_ERR_IO, e.to_string()))?;

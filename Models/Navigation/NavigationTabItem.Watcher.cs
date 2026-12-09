@@ -137,6 +137,11 @@ namespace FastExplorer
             }
             Items.Clear();
             Items.TrimExcess();
+            _backStack.Clear();
+            _forwardStack.Clear();
+            _folderLastSelectedItem.Clear();
+            _folderLastSelectedOrder.Clear();
+            Breadcrumbs.Clear();
         }
     }
 }

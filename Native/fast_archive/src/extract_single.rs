@@ -117,7 +117,7 @@ pub fn extract_single_entry(
         ArchiveKind::TarGz => {
             let f = File::open(archive_path).map_err(|e| (FA_ERR_IO, e.to_string()))?;
             extract_tar_single(
-                flate2::read::GzDecoder::new(f),
+                flate2::read::MultiGzDecoder::new(f),
                 &target_lower,
                 dest_file,
                 max_bytes,
@@ -149,7 +149,7 @@ pub fn extract_single_entry(
         }
         ArchiveKind::Gz => {
             let f = File::open(archive_path).map_err(|e| (FA_ERR_IO, e.to_string()))?;
-            copy_limited(&mut flate2::read::GzDecoder::new(f), dest_file, max_bytes)
+            copy_limited(&mut flate2::read::MultiGzDecoder::new(f), dest_file, max_bytes)
         }
         ArchiveKind::Bz2 => {
             let f = File::open(archive_path).map_err(|e| (FA_ERR_IO, e.to_string()))?;

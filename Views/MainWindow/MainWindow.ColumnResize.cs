@@ -15,7 +15,8 @@ namespace FastExplorer
             Name,
             Date,
             Type,
-            Size
+            Size,
+            Folder
         }
 
         private ResizeColumnTarget _resizingColumn = ResizeColumnTarget.None;
@@ -42,6 +43,7 @@ namespace FastExplorer
                 FileListHeader.ResizeHandleDatePointerPressed += (s, e) => StartColumnResize(ResizeColumnTarget.Date, FileListHeader.ContainerDate, e);
                 FileListHeader.ResizeHandleTypePointerPressed += (s, e) => StartColumnResize(ResizeColumnTarget.Type, FileListHeader.ContainerType, e);
                 FileListHeader.ResizeHandleSizePointerPressed += (s, e) => StartColumnResize(ResizeColumnTarget.Size, FileListHeader.ContainerSize, e);
+                FileListHeader.ResizeHandleFolderPointerPressed += (s, e) => StartColumnResize(ResizeColumnTarget.Folder, FileListHeader.ContainerFolder, e);
 
                 FileListHeader.SelectAllRequested += isChecked =>
                 {
@@ -59,6 +61,7 @@ namespace FastExplorer
                 FileListHeader.ResizeHandleDateDoubleTapped += (s, e) => ResizeHandleDate_DoubleTapped(s, e);
                 FileListHeader.ResizeHandleTypeDoubleTapped += (s, e) => ResizeHandleType_DoubleTapped(s, e);
                 FileListHeader.ResizeHandleSizeDoubleTapped += (s, e) => ResizeHandleSize_DoubleTapped(s, e);
+                FileListHeader.ResizeHandleFolderDoubleTapped += (s, e) => ResizeHandleFolder_DoubleTapped(s, e);
             }
         }
 
@@ -78,6 +81,7 @@ namespace FastExplorer
                     ResizeColumnTarget.Date => ColumnLayout.DateWidth,
                     ResizeColumnTarget.Type => ColumnLayout.TypeWidth,
                     ResizeColumnTarget.Size => ColumnLayout.SizeWidth,
+                    ResizeColumnTarget.Folder => ColumnLayout.FolderWidth,
                     _ => 100
                 };
             }
@@ -105,6 +109,7 @@ namespace FastExplorer
             ResizeColumnTarget.Date => FileListHeader?.HandleDate,
             ResizeColumnTarget.Type => FileListHeader?.HandleType,
             ResizeColumnTarget.Size => FileListHeader?.HandleSize,
+            ResizeColumnTarget.Folder => FileListHeader?.HandleFolder,
             _ => null
         };
 
@@ -144,6 +149,11 @@ namespace FastExplorer
                     newWidth = Math.Max(50, newWidth);
                     ColumnLayout.SizeWidth = newWidth;
                     FileListHeader.ContainerSize.Width = newWidth;
+                    break;
+                case ResizeColumnTarget.Folder:
+                    newWidth = Math.Max(80, newWidth);
+                    ColumnLayout.FolderWidth = newWidth;
+                    FileListHeader.ContainerFolder.Width = newWidth;
                     break;
             }
 
@@ -203,6 +213,7 @@ namespace FastExplorer
                 ResizeColumnTarget.Date => nameof(FileItem.ColDateWidth),
                 ResizeColumnTarget.Type => nameof(FileItem.ColTypeWidth),
                 ResizeColumnTarget.Size => nameof(FileItem.ColSizeWidth),
+                ResizeColumnTarget.Folder => nameof(FileItem.ColFolderWidth),
                 _ => string.Empty
             };
             if (string.IsNullOrEmpty(propName)) return;
@@ -233,6 +244,7 @@ namespace FastExplorer
                 ResizeColumnTarget.Date => nameof(FileItem.ColDateWidth),
                 ResizeColumnTarget.Type => nameof(FileItem.ColTypeWidth),
                 ResizeColumnTarget.Size => nameof(FileItem.ColSizeWidth),
+                ResizeColumnTarget.Folder => nameof(FileItem.ColFolderWidth),
                 _ => string.Empty
             };
 
@@ -300,6 +312,16 @@ namespace FastExplorer
             FileListHeader.ContainerSize.Width = 100;
             ColumnLayout.NotifyChanged();
             RefreshItemsColumnWidth(ResizeColumnTarget.Size);
+            e.Handled = true;
+        }
+
+        private void ResizeHandleFolder_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+        {
+            if (FileListHeader == null) return;
+            ColumnLayout.FolderWidth = 220;
+            FileListHeader.ContainerFolder.Width = 220;
+            ColumnLayout.NotifyChanged();
+            RefreshItemsColumnWidth(ResizeColumnTarget.Folder);
             e.Handled = true;
         }
 

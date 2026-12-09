@@ -63,6 +63,17 @@
                                              PointerCaptureLost="ResizeHandle_PointerCaptureLost"
                                              DoubleTapped="ResizeHandleSize_DoubleTapped"/>
             </Grid>
+
+            <!-- フォルダー列ヘッダー (検索結果表示時のみ表示) + リサイズバー -->
+            <Grid x:Name="HeaderFolderContainer" Width="220" Visibility="Collapsed">
+                <Button x:Name="BtnHeaderFolder" Content="フォルダー" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent" BorderThickness="0" FontWeight="SemiBold" FontSize="12" Padding="8,2,4,2" IsHitTestVisible="False"/>
+                <controls:ColumnResizeHandle x:Name="ResizeHandleFolder" Width="16" HorizontalAlignment="Right" Margin="0,0,-8,0"
+                                             PointerPressed="ResizeHandleFolder_PointerPressed"
+                                             PointerMoved="ResizeHandle_PointerMoved"
+                                             PointerReleased="ResizeHandle_PointerReleased"
+                                             PointerCaptureLost="ResizeHandle_PointerCaptureLost"
+                                             DoubleTapped="ResizeHandleFolder_DoubleTapped"/>
+            </Grid>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

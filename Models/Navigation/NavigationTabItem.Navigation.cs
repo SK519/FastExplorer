@@ -9,40 +9,63 @@ namespace FastExplorer
     {
         public void GoBack()
         {
-            if (_backStack.Count == 0) return;
-            string prev = _backStack[^1];
+            if (_backStack.Count == 0)
+            {
+                if (IsSearchMode)
+                {
+                    ClearSearch();
+                }
+                return;
+            }
+            var prev = _backStack[^1];
             _backStack.RemoveAt(_backStack.Count - 1);
             string leavingPath = _currentPath;
             if (!string.IsNullOrEmpty(_currentPath))
             {
-                PushHistoryStack(_forwardStack, _currentPath);
+                PushHistoryStack(_forwardStack, CreateCurrentHistoryEntry());
             }
 
-            string? selectTarget = DetermineChildOrLastSelectedItem(prev, leavingPath);
+            if (prev.IsSearchMode)
+            {
+                if (!string.IsNullOrEmpty(leavingPath))
+                {
+                    PendingSelectedItemName = Path.GetFileName(leavingPath.TrimEnd('\\', '/'));
+                }
+                RestoreSearchHistoryEntry(prev);
+                return;
+            }
+
+            string? selectTarget = DetermineChildOrLastSelectedItem(prev.Path, leavingPath);
             if (!string.IsNullOrEmpty(selectTarget))
             {
                 PendingSelectedItemName = selectTarget;
             }
 
-            NavigateTo(prev, false);
+            NavigateTo(prev.Path, false);
         }
 
         public void GoForward()
         {
             if (_forwardStack.Count == 0) return;
-            string next = _forwardStack[^1];
+            var next = _forwardStack[^1];
             _forwardStack.RemoveAt(_forwardStack.Count - 1);
             if (!string.IsNullOrEmpty(_currentPath))
             {
-                PushHistoryStack(_backStack, _currentPath);
+                PushHistoryStack(_backStack, CreateCurrentHistoryEntry());
             }
 
-            if (_folderLastSelectedItem.TryGetValue(next, out string? lastSel) && !string.IsNullOrEmpty(lastSel))
+            if (_folderLastSelectedItem.TryGetValue(next.Path, out string? lastSel) && !string.IsNullOrEmpty(lastSel))
             {
                 PendingSelectedItemName = lastSel;
             }
 
-            NavigateTo(next, false);
+            if (next.IsSearchMode)
+            {
+                RestoreSearchHistoryEntry(next);
+                return;
+            }
+
+            NavigateTo(next.Path, false);
         }
 
         public void GoUp()
@@ -158,6 +181,22 @@ namespace FastExplorer
         {
             Breadcrumbs.Clear();
             if (string.IsNullOrEmpty(path)) return;
+
+            PopulateBaseBreadcrumbs(path);
+
+            if (IsSearchMode)
+            {
+                Breadcrumbs.Add(new BreadcrumbItem
+                {
+                    Label = $"{SearchScopeDisplayName} の検索結果",
+                    FullPath = "SearchResult:" + path,
+                    Glyph = "\uE721"
+                });
+            }
+        }
+
+        private void PopulateBaseBreadcrumbs(string path)
+        {
 
             if (path.Equals("Home", StringComparison.OrdinalIgnoreCase))
             {
@@ -314,7 +353,7 @@ namespace FastExplorer
 
         private void UpdateNavigationState()
         {
-            CanGoBack = _backStack.Count > 0;
+            CanGoBack = _backStack.Count > 0 || IsSearchMode;
             CanGoForward = _forwardStack.Count > 0;
             CanGoUp = !CurrentPath.Equals("ThisPC", StringComparison.OrdinalIgnoreCase) && !CurrentPath.Equals("Home", StringComparison.OrdinalIgnoreCase);
         }

@@ -86,7 +86,7 @@ namespace FastExplorer
                             var displayArea = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(AppWindow.Id, Microsoft.UI.Windowing.DisplayAreaFallback.Primary);
                             if (displayArea != null && displayArea.OuterBounds.Width > 0)
                             {
-                                targetDecodeWidth = Math.Clamp(displayArea.OuterBounds.Width, 1920, 3840);
+                                targetDecodeWidth = Math.Clamp(displayArea.OuterBounds.Width, 1280, 2560);
                             }
                         }
                         catch { }

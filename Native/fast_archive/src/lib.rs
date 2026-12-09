@@ -14,7 +14,7 @@ use std::panic::catch_unwind;
 use std::path::Path;
 use std::sync::atomic::AtomicI32;
 
-const ENGINE_VERSION: u32 = 2;
+const ENGINE_VERSION: u32 = 3;
 
 unsafe fn read_c_str(ptr: *const c_char) -> Result<String, i32> {
     if ptr.is_null() {
@@ -386,6 +386,45 @@ pub unsafe extern "C" fn fa_search_subfolders(
     res.unwrap_or(FA_ERR_PANIC)
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn fa_search_advanced(
+    options_json: *const c_char,
+    batch_cb: Option<FaSearchBatchCallback>,
+    user_data: *mut c_void,
+    cancel_flag: *const AtomicI32,
+    out_error: *mut *mut c_char,
+) -> i32 {
+    let res = catch_unwind(|| {
+        if !out_error.is_null() {
+            *out_error = std::ptr::null_mut();
+        }
+        let Some(cb) = batch_cb else {
+            return FA_ERR_INVALID_ARG;
+        };
+        let json_str = match read_c_str(options_json) {
+            Ok(s) => s,
+            Err(c) => return c,
+        };
+        let opts: fs_ops::SearchOptionsDto = match serde_json::from_str(&json_str) {
+            Ok(o) => o,
+            Err(e) => {
+                write_out_string(out_error, &e.to_string());
+                return FA_ERR_INVALID_ARG;
+            }
+        };
+
+        match fs_ops::search_advanced(&opts, cb, user_data, cancel_flag) {
+            Ok(()) => FA_OK,
+            Err((code, msg)) => {
+                write_out_string(out_error, &msg);
+                code
+            }
+        }
+    });
+
+    res.unwrap_or(FA_ERR_PANIC)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -508,6 +547,77 @@ mod tests {
         let combined = batches.join("");
         assert!(combined.contains("data.bin"));
         assert!(!combined.contains("hello.txt"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn parallel_zip_and_multimember_targz_and_cancel() {
+        let root = make_temp_dir("parallel_compress");
+        let src_dir = root.join("batch");
+        fs::create_dir_all(src_dir.join("nested")).unwrap();
+        fs::create_dir_all(src_dir.join("empty_sub")).unwrap();
+
+        // Create 20 compressible files + 2 precompressed dummy files
+        let text_payload = "FastExplorer parallel compression benchmark payload.\n".repeat(400);
+        for i in 0..20 {
+            fs::write(src_dir.join(format!("doc_{i:02}.txt")), &text_payload).unwrap();
+        }
+        let png_dummy: Vec<u8> = (0..16_384).map(|i| ((i * 31) % 256) as u8).collect();
+        fs::write(src_dir.join("nested").join("photo.png"), &png_dummy).unwrap();
+
+        // >2MB payload to trigger ParallelGzipWriter multi-member path
+        let big_payload = "0123456789ABCDEF".repeat(160_000); // ~2.56 MB
+        fs::write(src_dir.join("nested").join("big.log"), &big_payload).unwrap();
+
+        let input_paths = vec![src_dir.to_string_lossy().to_string()];
+        let ctx = ProgressContext::new(None, std::ptr::null_mut(), std::ptr::null(), std::ptr::null());
+
+        // 1. Parallel ZIP + Smart Store + empty dir
+        let zip_path = root.join("parallel.zip");
+        compress::compress_zip(&input_paths, &zip_path, 2, &ctx).expect("parallel zip");
+        let zip_entries = list::list_archive_entries(&zip_path).expect("list parallel zip");
+        assert!(zip_entries.iter().any(|e| e.k == "batch/doc_00.txt"));
+        assert!(zip_entries.iter().any(|e| e.k == "batch/doc_19.txt"));
+        assert!(zip_entries.iter().any(|e| e.k == "batch/nested/photo.png"));
+        assert!(zip_entries.iter().any(|e| e.k == "batch/nested/big.log"));
+
+        let zip_out = root.join("out_zip");
+        extract::extract_all(&zip_path, &zip_out, &ctx).expect("extract parallel zip");
+        assert_eq!(
+            fs::read_to_string(zip_out.join("batch/doc_07.txt")).unwrap(),
+            text_payload
+        );
+        assert_eq!(
+            fs::read(zip_out.join("batch/nested/photo.png")).unwrap(),
+            png_dummy
+        );
+        assert_eq!(
+            fs::read_to_string(zip_out.join("batch/nested/big.log")).unwrap(),
+            big_payload
+        );
+        assert!(zip_out.join("batch/empty_sub").is_dir());
+
+        // 2. Multi-member Parallel TAR.GZ (>2MB)
+        let tgz_path = root.join("parallel.tar.gz");
+        compress::compress_tar(&input_paths, &tgz_path, 2, &ctx).expect("parallel targz");
+        let tgz_out = root.join("out_tgz");
+        extract::extract_all(&tgz_path, &tgz_out, &ctx).expect("extract parallel targz");
+        assert_eq!(
+            fs::read_to_string(tgz_out.join("batch/nested/big.log")).unwrap(),
+            big_payload
+        );
+        assert_eq!(
+            fs::read(tgz_out.join("batch/nested/photo.png")).unwrap(),
+            png_dummy
+        );
+
+        // 3. Cancellation check
+        let cancel = AtomicI32::new(1);
+        let cancel_ctx = ProgressContext::new(None, std::ptr::null_mut(), &cancel, std::ptr::null());
+        let cancel_zip = root.join("cancelled.zip");
+        let res = compress::compress_zip(&input_paths, &cancel_zip, 2, &cancel_ctx);
+        assert!(matches!(res, Err((common::FA_ERR_CANCELLED, _))));
 
         let _ = fs::remove_dir_all(&root);
     }

@@ -45,6 +45,56 @@ pub struct SourceFile {
     pub size: u64,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct SourceCollection {
+    pub files: Vec<SourceFile>,
+    pub empty_dirs: Vec<String>,
+}
+
+/// Returns true if the file extension indicates an already-compressed format
+/// where deflate/LZMA2 compression wastes CPU with negligible size reduction.
+pub fn is_precompressed_path(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "jpg"
+            | "jpeg"
+            | "png"
+            | "webp"
+            | "gif"
+            | "avif"
+            | "heic"
+            | "mp4"
+            | "m4v"
+            | "mkv"
+            | "mov"
+            | "webm"
+            | "mp3"
+            | "aac"
+            | "m4a"
+            | "ogg"
+            | "opus"
+            | "flac"
+            | "zip"
+            | "7z"
+            | "rar"
+            | "gz"
+            | "tgz"
+            | "bz2"
+            | "tbz2"
+            | "xz"
+            | "txz"
+            | "zst"
+            | "lz4"
+            | "br"
+            | "woff2"
+            | "apk"
+            | "jar"
+    )
+}
+
 /// Thread-safe progress + pause + cancel controller shared across worker threads.
 pub struct ProgressContext {
     pub cb: Option<FaProgressCallback>,
@@ -254,53 +304,100 @@ pub fn is_reparse_point(path: &Path) -> bool {
     false
 }
 
-/// Collect all files from a list of input files/directories using parallel directory walking (`jwalk`).
-pub fn collect_source_files(input_paths: &[String]) -> Vec<SourceFile> {
-    let mut results = Vec::new();
+/// Collect all files and empty directories from a list of input files/directories
+/// using parallel directory walking (`jwalk`) with reparse-point loop prevention.
+pub fn collect_source_tree(input_paths: &[String]) -> SourceCollection {
+    let mut collection = SourceCollection::default();
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get().clamp(2, 8))
+        .unwrap_or(4);
+
     for raw in input_paths {
         let p = Path::new(raw);
-        if p.is_file() {
-            if let Ok(meta) = std::fs::metadata(p) {
-                let name = p
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("file")
-                    .to_string();
-                results.push(SourceFile {
-                    physical_path: p.to_path_buf(),
-                    entry_name: name,
-                    size: meta.len(),
-                });
-            }
-        } else if p.is_dir() {
+        let Ok(root_meta) = std::fs::symlink_metadata(p) else {
+            continue;
+        };
+
+        if root_meta.is_file() {
+            let name = p
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("file")
+                .to_string();
+            collection.files.push(SourceFile {
+                physical_path: p.to_path_buf(),
+                entry_name: name,
+                size: root_meta.len(),
+            });
+        } else if root_meta.is_dir() && !is_reparse_point(p) {
             let root_name = p
                 .file_name()
                 .and_then(|s| s.to_str())
                 .unwrap_or("folder")
                 .to_string();
 
-            for entry in jwalk::WalkDir::new(p).skip_hidden(false).into_iter().flatten() {
-                if entry.file_type().is_file() {
-                    let full = entry.path();
-                    if let Ok(rel) = full.strip_prefix(p) {
-                        let rel_str = rel.to_string_lossy().replace('\\', "/");
-                        let entry_name = if rel_str.is_empty() {
-                            root_name.clone()
-                        } else {
-                            format!("{}/{}", root_name, rel_str)
-                        };
-                        let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
-                        results.push(SourceFile {
-                            physical_path: full,
-                            entry_name,
-                            size,
-                        });
+            let mut dirs_with_children = std::collections::HashSet::<String>::new();
+            let mut all_dirs = Vec::<String>::new();
+
+            let walker = jwalk::WalkDir::new(p)
+                .skip_hidden(false)
+                .follow_links(false)
+                .parallelism(jwalk::Parallelism::RayonNewPool(threads))
+                .process_read_dir(|_depth, _path, _state, children| {
+                    for child_res in children.iter_mut() {
+                        if let Ok(entry) = child_res {
+                            if entry.file_type().is_dir() && is_reparse_point(&entry.path()) {
+                                entry.read_children_path = None;
+                            }
+                        }
                     }
+                });
+
+            for entry in walker.into_iter().flatten() {
+                let full = entry.path();
+                let Ok(rel) = full.strip_prefix(p) else {
+                    continue;
+                };
+                let rel_str = rel.to_string_lossy().replace('\\', "/");
+                let entry_name = if rel_str.is_empty() {
+                    root_name.clone()
+                } else {
+                    format!("{}/{}", root_name, rel_str)
+                };
+
+                if entry.file_type().is_dir() {
+                    if let Some(parent) = entry_name.rsplit_once('/').map(|(par, _)| par) {
+                        dirs_with_children.insert(parent.to_string());
+                    }
+                    all_dirs.push(entry_name);
+                } else if entry.file_type().is_file() {
+                    if let Some(parent) = entry_name.rsplit_once('/').map(|(par, _)| par) {
+                        dirs_with_children.insert(parent.to_string());
+                    }
+                    let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                    collection.files.push(SourceFile {
+                        physical_path: full,
+                        entry_name,
+                        size,
+                    });
+                }
+            }
+
+            for d in all_dirs {
+                if !dirs_with_children.contains(&d) {
+                    collection.empty_dirs.push(d);
                 }
             }
         }
     }
-    results
+
+    collection
+}
+
+/// Collect all files from a list of input files/directories using parallel directory walking (`jwalk`).
+#[allow(dead_code)]
+pub fn collect_source_files(input_paths: &[String]) -> Vec<SourceFile> {
+    collect_source_tree(input_paths).files
 }
 
 /// Helper to write an error message into an FFI out-pointer.

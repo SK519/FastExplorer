@@ -17,6 +17,7 @@ namespace FastExplorer.Views.MainWindow.FileList
         public event PointerEventHandler? ResizeHandleDatePointerPressed;
         public event PointerEventHandler? ResizeHandleTypePointerPressed;
         public event PointerEventHandler? ResizeHandleSizePointerPressed;
+        public event PointerEventHandler? ResizeHandleFolderPointerPressed;
 
         public event PointerEventHandler? ResizeHandlePointerMoved;
         public event PointerEventHandler? ResizeHandlePointerReleased;
@@ -26,6 +27,7 @@ namespace FastExplorer.Views.MainWindow.FileList
         public event DoubleTappedEventHandler? ResizeHandleDateDoubleTapped;
         public event DoubleTappedEventHandler? ResizeHandleTypeDoubleTapped;
         public event DoubleTappedEventHandler? ResizeHandleSizeDoubleTapped;
+        public event DoubleTappedEventHandler? ResizeHandleFolderDoubleTapped;
 
         public FileListHeaderControl()
         {
@@ -36,18 +38,32 @@ namespace FastExplorer.Views.MainWindow.FileList
         public FrameworkElement ContainerDate => HeaderDateContainer;
         public FrameworkElement ContainerType => HeaderTypeContainer;
         public FrameworkElement ContainerSize => HeaderSizeContainer;
+        public FrameworkElement ContainerFolder => HeaderFolderContainer;
 
         public UIElement HandleName => ResizeHandleName;
         public UIElement HandleDate => ResizeHandleDate;
         public UIElement HandleType => ResizeHandleType;
         public UIElement HandleSize => ResizeHandleSize;
+        public UIElement HandleFolder => ResizeHandleFolder;
 
-        public void SetColumnWidths(double name, double date, double type, double size)
+        public void SetColumnWidths(double name, double date, double type, double size, double? folder = null)
         {
             HeaderNameContainer.Width = name;
             HeaderDateContainer.Width = date;
             HeaderTypeContainer.Width = type;
             HeaderSizeContainer.Width = size;
+            if (folder.HasValue)
+            {
+                HeaderFolderContainer.Width = folder.Value;
+            }
+        }
+
+        public void UpdateHeaderForSearchMode(bool isSearchMode)
+        {
+            if (HeaderFolderContainer != null)
+            {
+                HeaderFolderContainer.Visibility = isSearchMode ? Visibility.Visible : Visibility.Collapsed;
+            }
         }
 
         public void UpdateHeaderForRecycleBin(bool isRecycleBin)
@@ -102,6 +118,7 @@ namespace FastExplorer.Views.MainWindow.FileList
         private void ResizeHandleDate_PointerPressed(object sender, PointerRoutedEventArgs e) => ResizeHandleDatePointerPressed?.Invoke(sender, e);
         private void ResizeHandleType_PointerPressed(object sender, PointerRoutedEventArgs e) => ResizeHandleTypePointerPressed?.Invoke(sender, e);
         private void ResizeHandleSize_PointerPressed(object sender, PointerRoutedEventArgs e) => ResizeHandleSizePointerPressed?.Invoke(sender, e);
+        private void ResizeHandleFolder_PointerPressed(object sender, PointerRoutedEventArgs e) => ResizeHandleFolderPointerPressed?.Invoke(sender, e);
 
         private void ResizeHandle_PointerMoved(object sender, PointerRoutedEventArgs e) => ResizeHandlePointerMoved?.Invoke(sender, e);
         private void ResizeHandle_PointerReleased(object sender, PointerRoutedEventArgs e) => ResizeHandlePointerReleased?.Invoke(sender, e);
@@ -111,5 +128,6 @@ namespace FastExplorer.Views.MainWindow.FileList
         private void ResizeHandleDate_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e) => ResizeHandleDateDoubleTapped?.Invoke(sender, e);
         private void ResizeHandleType_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e) => ResizeHandleTypeDoubleTapped?.Invoke(sender, e);
         private void ResizeHandleSize_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e) => ResizeHandleSizeDoubleTapped?.Invoke(sender, e);
+        private void ResizeHandleFolder_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e) => ResizeHandleFolderDoubleTapped?.Invoke(sender, e);
     }
 }

@@ -197,6 +197,7 @@ namespace FastExplorer
             if (FileListView != null) FileListView.ItemsSource = null;
             if (FileGridView != null) FileGridView.ItemsSource = null;
 
+            _lastActiveTab = null;
             foreach (var navTab in _tabs.ToList())
             {
                 UnhookTabEvents(navTab);

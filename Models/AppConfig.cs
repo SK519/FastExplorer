@@ -153,6 +153,7 @@ namespace FastExplorer.Models
         public UpdateConfig Update { get; set; } = new();
         public List<string> CustomPinnedFolders { get; set; } = new();
         public List<string> TypedPaths { get; set; } = new();
+        public List<string> SearchHistory { get; set; } = new();
         public Dictionary<string, FolderViewSetting> FolderViewSettings { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     }
 

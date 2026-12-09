@@ -279,9 +279,10 @@
                     <Rectangle Width="1" Fill="{ThemeResource CardStrokeColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Stretch"/>
                 </controls:SplitterHandle>
 
-                <!-- 中央コンテンツ (ツールバー + 列ヘッダー + 一覧/ホーム) -->
+                <!-- 中央コンテンツ (ツールバー + 検索フィルターバー + 列ヘッダー + 一覧/ホーム) -->
                 <Grid Grid.Column="2">
                     <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
@@ -290,11 +291,14 @@
                     <!-- アクションツールバー -->
                     <toolbar:ActionToolbarControl x:Name="ActionToolbar" Grid.Row="0"/>
 
+                    <!-- 検索フィルターバー (検索モード中・検索フォーカス時のみ表示) -->
+                    <nav:SearchFilterBarControl x:Name="SearchFilterBar" Grid.Row="1" Visibility="Collapsed"/>
+
                     <!-- リストヘッダー -->
-                    <header:FileListHeaderControl x:Name="FileListHeader" Grid.Row="1"/>
+                    <header:FileListHeaderControl x:Name="FileListHeader" Grid.Row="2"/>
 
                     <!-- ファイル一覧 & ホーム画面 -->
-                    <Grid Grid.Row="2">
+                    <Grid Grid.Row="3">
                         <!-- 通常フォルダー一覧 (ListView / GridView / Marquee) -->
                         <Grid x:Name="FileListContainer" PointerWheelChanged="FileListContainer_PointerWheelChanged">
                             <ListView x:Name="FileListView" SelectionMode="Extended" IsMultiSelectCheckBoxEnabled="False" ItemTemplate="{StaticResource DetailsItemTemplate}" DoubleTapped="FileListView_DoubleTapped" RightTapped="FileListView_RightTapped" KeyDown="FileListView_KeyDown" SelectionChanged="FileListView_SelectionChanged" ContextRequested="FileListView_ContextRequested" ContainerContentChanging="FileList_ContainerContentChanging" Padding="4,2"

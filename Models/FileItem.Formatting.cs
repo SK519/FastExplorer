@@ -47,7 +47,8 @@ namespace FastExplorer
         public double ColDateWidth => FastExplorer.Core.ColumnLayout.DateWidth;
         public double ColTypeWidth => FastExplorer.Core.ColumnLayout.TypeWidth;
         public double ColSizeWidth => FastExplorer.Core.ColumnLayout.SizeWidth;
-        public double RowWidth => ColNameWidth + ColDateWidth + ColTypeWidth + ColSizeWidth + (GlobalShowCheckBoxes ? 80 : 54);
+        public double ColFolderWidth => FastExplorer.Core.ColumnLayout.FolderWidth;
+        public double RowWidth => ColNameWidth + ColDateWidth + ColTypeWidth + ColSizeWidth + (_isSearchResultMode ? ColFolderWidth : 0) + (GlobalShowCheckBoxes ? 80 : 54);
 
         public void RefreshColumnWidths()
         {
@@ -55,6 +56,7 @@ namespace FastExplorer
             OnPropertyChanged(nameof(ColDateWidth));
             OnPropertyChanged(nameof(ColTypeWidth));
             OnPropertyChanged(nameof(ColSizeWidth));
+            OnPropertyChanged(nameof(ColFolderWidth));
             OnPropertyChanged(nameof(RowWidth));
         }
 

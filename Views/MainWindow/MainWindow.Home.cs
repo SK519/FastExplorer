@@ -58,7 +58,7 @@ namespace FastExplorer
 
             InitializeHomeEvents();
 
-            bool isHome = CurrentTab.CurrentPath.Equals("Home", StringComparison.OrdinalIgnoreCase);
+            bool isHome = CurrentTab.CurrentPath.Equals("Home", StringComparison.OrdinalIgnoreCase) && !CurrentTab.IsSearchMode;
 
             if (isHome)
             {
@@ -71,6 +71,14 @@ namespace FastExplorer
             {
                 if (HomeView != null) HomeView.Visibility = Visibility.Collapsed;
                 FileListContainer.Visibility = Visibility.Visible;
+                if (CurrentTab.ViewMode is FolderViewMode.Details or FolderViewMode.Content)
+                {
+                    if (FileListView.ItemsSource != CurrentTab.Items) FileListView.ItemsSource = CurrentTab.Items;
+                }
+                else
+                {
+                    if (FileGridView.ItemsSource != CurrentTab.Items) FileGridView.ItemsSource = CurrentTab.Items;
+                }
                 if (FileListHeader != null)
                 {
                     FileListHeader.Visibility = (CurrentTab.ViewMode == FolderViewMode.Details) ? Visibility.Visible : Visibility.Collapsed;

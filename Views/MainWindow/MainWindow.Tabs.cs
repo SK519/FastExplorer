@@ -139,6 +139,7 @@ namespace FastExplorer
             public required Action<NavigationTabItem> Navigated;
             public required Action<NavigationTabItem> ViewModeChanged;
             public required Action<NavigationTabItem, string> ItemSelectionRequested;
+            public required Action<NavigationTabItem> SearchStateChanged;
         }
 
         private readonly Dictionary<NavigationTabItem, TabEventHandlers> _tabEventHandlers = [];
@@ -151,6 +152,7 @@ namespace FastExplorer
                 tab.Navigated -= handlers.Navigated;
                 tab.ViewModeChanged -= handlers.ViewModeChanged;
                 tab.ItemSelectionRequested -= handlers.ItemSelectionRequested;
+                tab.SearchStateChanged -= handlers.SearchStateChanged;
             }
         }
 
@@ -187,7 +189,7 @@ namespace FastExplorer
                     AddressBar?.SetBreadcrumbs(navTab.Breadcrumbs);
                     AddressBar?.SetSearchFilterText(navTab.FilterText);
                     ApplyViewMode(navTab.ViewMode, navTab.ViewScale, saveConfig: false);
-                    UpdateHomeViewVisibility();
+                    SyncSearchUiForTab(navTab);
                     UpdateToolbarState();
                     UpdateSelectionVisuals();
                     UpdatePreviewPane();
@@ -237,18 +239,54 @@ namespace FastExplorer
                 }
             };
 
+            Action<NavigationTabItem> searchStateHandler = (navTab) =>
+            {
+                if (CurrentTab == navTab)
+                {
+                    this.DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (CurrentTab == navTab)
+                        {
+                            SyncSearchUiForTab(navTab);
+                        }
+                    });
+                }
+            };
+
             tab.PropertyChanged += propHandler;
             tab.Navigated += navigatedHandler;
             tab.ViewModeChanged += viewModeHandler;
             tab.ItemSelectionRequested += selectionHandler;
+            tab.SearchStateChanged += searchStateHandler;
 
             _tabEventHandlers[tab] = new TabEventHandlers
             {
                 PropertyChanged = propHandler,
                 Navigated = navigatedHandler,
                 ViewModeChanged = viewModeHandler,
-                ItemSelectionRequested = selectionHandler
+                ItemSelectionRequested = selectionHandler,
+                SearchStateChanged = searchStateHandler
             };
+        }
+
+        private void SyncSearchUiForTab(NavigationTabItem tab)
+        {
+            AddressBar?.SetSearchScopePlaceholder(tab.SearchScopeDisplayName);
+            AddressBar?.SetSearchInProgress(tab.IsSearchingSubfolders);
+            if (SearchFilterBar != null)
+            {
+                SearchFilterBar.SyncFromTab(tab);
+                bool showBar = tab.IsSearchMode || _isSearchBoxFocused || SearchFilterBar.IsInteracting;
+                SearchFilterBar.Visibility = showBar
+                    ? Microsoft.UI.Xaml.Visibility.Visible
+                    : Microsoft.UI.Xaml.Visibility.Collapsed;
+            }
+            if (FileListHeader != null)
+            {
+                bool showFolderCol = tab.IsSearchMode && !RecycleBinService.IsRecycleBinPath(tab.CurrentPath);
+                FileListHeader.UpdateHeaderForSearchMode(showFolderCol);
+            }
+            UpdateHomeViewVisibility();
         }
 
         public void DetachTab(TabViewItem tabViewItem, bool disposeModel = false)
@@ -266,6 +304,10 @@ namespace FastExplorer
 
             if (tabViewItem.DataContext is NavigationTabItem navTab)
             {
+                if (ReferenceEquals(_lastActiveTab, navTab))
+                {
+                    _lastActiveTab = null;
+                }
                 UnhookTabEvents(navTab);
                 _tabs.Remove(navTab);
                 if (disposeModel)
@@ -384,6 +426,8 @@ namespace FastExplorer
             BindCurrentTabToUi();
         }
 
+        private NavigationTabItem? _lastActiveTab;
+
         private void BindCurrentTabToUi()
         {
             CancelActiveRenaming();
@@ -391,6 +435,11 @@ namespace FastExplorer
             {
                 if (tabViewItem.Tag as string == "SettingsTab")
                 {
+                    if (_lastActiveTab != null)
+                    {
+                        _lastActiveTab.ReleaseOffscreenThumbnails();
+                        _lastActiveTab = null;
+                    }
                     ExplorerContentGrid.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
                     SettingsTabHostGrid.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
                     if (tabViewItem.DataContext is Microsoft.UI.Xaml.UIElement settingsElement)
@@ -413,6 +462,9 @@ namespace FastExplorer
                     AddressBar?.SwitchToBreadcrumbs();
                     AddressBar?.SetBreadcrumbs(new[] { new BreadcrumbItem { Label = "設定", FullPath = "FastExplorer://Settings", Glyph = "\uE713" } });
                     AddressBar?.SetSearchFilterText(string.Empty);
+                    AddressBar?.SetSearchScopePlaceholder(string.Empty);
+                    AddressBar?.SetSearchInProgress(false);
+                    if (SearchFilterBar != null) SearchFilterBar.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
                     if (StatusBar != null) StatusBar.StatusText = "設定";
                     AddressBar?.UpdateNavigationButtons(false, false, false);
                     return;
@@ -423,6 +475,12 @@ namespace FastExplorer
 
                 if (tabViewItem.DataContext is NavigationTabItem tab)
                 {
+                    if (_lastActiveTab != null && !ReferenceEquals(_lastActiveTab, tab))
+                    {
+                        _lastActiveTab.ReleaseOffscreenThumbnails();
+                    }
+                    _lastActiveTab = tab;
+
                     // 非表示側コントロールの二重仮想化・レイアウト負荷と XAML クラッシュを防ぐため、
                     // ItemsSource の紐付けは ApplyViewMode 内で可視コントロールにのみ行う
                     AddressBar?.SwitchToBreadcrumbs();
@@ -430,7 +488,7 @@ namespace FastExplorer
                     AddressBar?.SetSearchFilterText(tab.FilterText);
                     _appliedUiViewMode = null;
                     ApplyViewMode(tab.ViewMode, tab.ViewScale, saveConfig: false);
-                    UpdateHomeViewVisibility();
+                    SyncSearchUiForTab(tab);
                     UpdateCutVisuals();
                     UpdateToolbarState();
                     UpdateSelectionVisuals();

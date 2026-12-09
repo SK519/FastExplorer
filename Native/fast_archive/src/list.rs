@@ -16,7 +16,7 @@ pub fn list_archive_entries(archive_path: &Path) -> Result<Vec<ArchiveEntryDto>,
         }
         ArchiveKind::TarGz => {
             let f = File::open(archive_path).map_err(|e| e.to_string())?;
-            let dec = flate2::read::GzDecoder::new(f);
+            let dec = flate2::read::MultiGzDecoder::new(f);
             list_tar_reader(dec)
         }
         ArchiveKind::TarBz2 => {

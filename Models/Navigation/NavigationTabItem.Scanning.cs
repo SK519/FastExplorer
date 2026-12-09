@@ -138,7 +138,14 @@ namespace FastExplorer
 
                 // 2. 合計ファイルサイズの再計算 & Items コレクションの差分同期 (スクロール位置・選択状態を完全維持)
                 RecalculateTotalBytes();
-                SyncFilteredItems();
+                if (IsSearchMode)
+                {
+                    ApplyFilter(immediate: true);
+                }
+                else
+                {
+                    SyncFilteredItems();
+                }
             }
             catch
             {
@@ -207,9 +214,49 @@ namespace FastExplorer
 
         private List<FileItem> GetFilteredAndSortedItems()
         {
-            var targetList = !string.IsNullOrWhiteSpace(_filterText)
-                ? _allItems.Where(item => item.Name.Contains(_filterText, StringComparison.OrdinalIgnoreCase)).ToList()
-                : new List<FileItem>(_allItems);
+            bool searchMode = IsSearchMode;
+            List<FileItem> targetList;
+            if (searchMode)
+            {
+                var query = SearchQuery.Parse(_filterText, BuildSearchFilterOptions());
+                bool isThisPcOrHome = _currentPath.Equals("ThisPC", StringComparison.OrdinalIgnoreCase) ||
+                                      _currentPath.Equals("Home", StringComparison.OrdinalIgnoreCase);
+
+                targetList = isThisPcOrHome
+                    ? new List<FileItem>()
+                    : _allItems.Where(item =>
+                    {
+                        if (query.HasContentTerms && !item.IsDirectory)
+                        {
+                            // 内容検索ありのときは Rust 側で正確な内容照合を行う
+                            return false;
+                        }
+                        return query.Matches(item);
+                    }).ToList();
+
+                foreach (var item in targetList)
+                {
+                    item.IsSearchResultMode = true;
+                    item.ParentFolderDisplay = string.IsNullOrEmpty(item.ParentFolderDisplay)
+                        ? SearchScopeDisplayName
+                        : item.ParentFolderDisplay;
+                }
+            }
+            else
+            {
+                targetList = new List<FileItem>(_allItems);
+                foreach (var item in targetList)
+                {
+                    if (item.IsSearchResultMode)
+                    {
+                        item.IsSearchResultMode = false;
+                    }
+                    if (!string.IsNullOrEmpty(item.ParentFolderDisplay))
+                    {
+                        item.ParentFolderDisplay = string.Empty;
+                    }
+                }
+            }
 
             SortItemList(targetList);
             return targetList;
@@ -359,6 +406,32 @@ namespace FastExplorer
         }
 
         private int _loadGeneration;
+
+        private void LoadBaseItemsInBackground(string targetPath)
+        {
+            int currentGen = System.Threading.Interlocked.Increment(ref _loadGeneration);
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                var scanned = ScanPath(targetPath);
+                if (currentGen != System.Threading.Volatile.Read(ref _loadGeneration)) return;
+
+                DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                {
+                    if (currentGen != System.Threading.Volatile.Read(ref _loadGeneration) ||
+                        !string.Equals(CurrentPath, targetPath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return;
+                    }
+
+                    lock (_allItems)
+                    {
+                        _allItems.Clear();
+                        _allItems.AddRange(scanned);
+                        RecalculateTotalBytes();
+                    }
+                });
+            });
+        }
 
         private void LoadItems()
         {

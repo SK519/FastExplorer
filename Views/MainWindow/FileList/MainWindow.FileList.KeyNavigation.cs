@@ -19,6 +19,90 @@ namespace FastExplorer
     {
         #region File List Key Handlers & Navigation
 
+        private string _typeAheadBuffer = string.Empty;
+        private long _lastTypeAheadTimestamp;
+
+        private void FileList_CharacterReceived(UIElement sender, CharacterReceivedRoutedEventArgs args)
+        {
+            if (CurrentTab == null || CurrentTab.Items == null || CurrentTab.Items.Count == 0) return;
+
+            var focusedElement = (this.Content?.XamlRoot != null)
+                ? Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(this.Content.XamlRoot) as DependencyObject
+                : null;
+
+            if (focusedElement is TextBox ||
+                focusedElement is AutoSuggestBox ||
+                (focusedElement != null && Helpers.VisualTreeExtensions.FindParent<TextBox>(focusedElement) != null) ||
+                (focusedElement != null && Helpers.VisualTreeExtensions.FindParent<AutoSuggestBox>(focusedElement) != null) ||
+                CurrentTab.Items.Any(x => x.IsRenaming) ||
+                _isRenameImeComposing ||
+                IsCtrlPressed() ||
+                IsAltPressed())
+            {
+                return;
+            }
+
+            char ch = args.Character;
+            if (char.IsControl(ch)) return;
+            if (ch == ' ' && string.IsNullOrEmpty(_typeAheadBuffer)) return;
+
+            long now = Stopwatch.GetTimestamp();
+            if (_lastTypeAheadTimestamp == 0 || Stopwatch.GetElapsedTime(_lastTypeAheadTimestamp).TotalMilliseconds > 1000)
+            {
+                _typeAheadBuffer = string.Empty;
+            }
+            _lastTypeAheadTimestamp = now;
+            _typeAheadBuffer += ch;
+
+            var items = CurrentTab.Items;
+            int count = items.Count;
+            if (count == 0) return;
+
+            FileItem? match = null;
+            bool sameCharRepeat = _typeAheadBuffer.Length > 1 && _typeAheadBuffer.All(c => char.ToUpperInvariant(c) == char.ToUpperInvariant(ch));
+
+            if (sameCharRepeat)
+            {
+                string single = ch.ToString();
+                int currentIdx = ActiveListControl?.SelectedItem is FileItem sel ? items.IndexOf(sel) : -1;
+                for (int offset = 1; offset <= count; offset++)
+                {
+                    int idx = (currentIdx + offset) % count;
+                    if (items[idx].Name.StartsWith(single, StringComparison.OrdinalIgnoreCase))
+                    {
+                        match = items[idx];
+                        break;
+                    }
+                }
+            }
+            else
+            {
+                foreach (var item in items)
+                {
+                    if (item.Name.StartsWith(_typeAheadBuffer, StringComparison.OrdinalIgnoreCase))
+                    {
+                        match = item;
+                        break;
+                    }
+                }
+            }
+
+            if (match != null)
+            {
+                SelectSingleItem(match);
+                var list = ActiveListControl;
+                if (list != null)
+                {
+                    list.ScrollIntoView(match);
+                    var container = list.ContainerFromItem(match) as Control;
+                    container?.Focus(FocusState.Programmatic);
+                }
+                UpdateSelectionVisuals();
+                UpdatePreviewPane();
+                args.Handled = true;
+            }
+        }
+
         private void FileListView_KeyDown(object sender, KeyRoutedEventArgs e)
         {
             HandleFileListKeyDown(e);

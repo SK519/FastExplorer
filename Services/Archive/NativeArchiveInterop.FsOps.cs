@@ -153,5 +153,73 @@ namespace FastExplorer.Services
                 Marshal.FreeHGlobal(flagMem);
             }
         }
+
+        public static bool SearchAdvanced(
+            NativeSearchOptionsDto options,
+            Action<List<NativeSearchHitDto>> onBatch,
+            CancellationToken ct)
+        {
+            if (!IsAvailable || options.Roots.Count == 0)
+                return false;
+
+            string optionsJson = JsonSerializer.Serialize(options, NativeArchiveJsonContext.Default.NativeSearchOptionsDto);
+
+            nint flagMem = Marshal.AllocHGlobal(sizeof(int));
+            int* pCancel = (int*)flagMem;
+            Volatile.Write(ref *pCancel, ct.IsCancellationRequested ? 1 : 0);
+
+            using var reg = ct.Register(() => Volatile.Write(ref *pCancel, 1));
+
+            SearchBatchCallbackDelegate cb = (jsonPtr, _) =>
+            {
+                if (ct.IsCancellationRequested)
+                {
+                    Volatile.Write(ref *pCancel, 1);
+                    return 1;
+                }
+                if (jsonPtr != nint.Zero)
+                {
+                    string? json = Marshal.PtrToStringUTF8(jsonPtr);
+                    if (!string.IsNullOrEmpty(json))
+                    {
+                        var batch = JsonSerializer.Deserialize(json, NativeArchiveJsonContext.Default.ListNativeSearchHitDto);
+                        if (batch != null && batch.Count > 0)
+                        {
+                            onBatch(batch);
+                        }
+                    }
+                }
+                return ct.IsCancellationRequested ? 1 : 0;
+            };
+
+            nint cbPtr = Marshal.GetFunctionPointerForDelegate(cb);
+            try
+            {
+                int code = fa_search_advanced(
+                    optionsJson,
+                    cbPtr,
+                    nint.Zero,
+                    pCancel,
+                    out nint errPtr);
+                string? err = ConsumeNativeString(errPtr);
+                GC.KeepAlive(cb);
+
+                if (code != FA_OK && code != FA_ERR_CANCELLED)
+                {
+                    Debug.WriteLine($"[NativeArchiveInterop.SearchAdvanced] Failed ({code}): {err}");
+                    return false;
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[NativeArchiveInterop.SearchAdvanced] Exception: {ex.Message}");
+                return false;
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(flagMem);
+            }
+        }
     }
 }

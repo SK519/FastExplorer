@@ -57,8 +57,10 @@ namespace FastExplorer
             // Handled = true にされても確実にタップ・クリックを捕捉する
             FileListView.AddHandler(UIElement.TappedEvent, new TappedEventHandler(FileListView_Tapped), true);
             FileListView.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(FileListView_PointerPressed), true);
+            FileListView.CharacterReceived += FileList_CharacterReceived;
             FileGridView.AddHandler(UIElement.TappedEvent, new TappedEventHandler(FileGridView_Tapped), true);
             FileGridView.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(FileGridView_PointerPressed), true);
+            FileGridView.CharacterReceived += FileList_CharacterReceived;
             SidebarContainerGrid.AddHandler(UIElement.TappedEvent, new TappedEventHandler(SidebarContainer_Tapped), true);
             SidebarList.AddHandler(UIElement.TappedEvent, new TappedEventHandler(SidebarList_Tapped), true);
             SidebarList.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(SidebarList_PointerPressed), true);

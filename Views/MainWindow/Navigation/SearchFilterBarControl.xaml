@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="FastExplorer.Views.MainWindow.Navigation.SearchFilterBarControl"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <Border Background="{ThemeResource LayerFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="0,0,0,1"
+            Padding="10,4,10,4">
+        <Grid ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <!-- 検索範囲 -->
+                <DropDownButton x:Name="BtnScope" Height="28" Padding="8,2" FontSize="12">
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <FontIcon Glyph="&#xE8B7;" FontSize="12"/>
+                        <TextBlock x:Name="TxtScope" Text="すべてのサブフォルダー" FontSize="12" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <DropDownButton.Flyout>
+                        <MenuFlyout Placement="BottomEdgeAlignedLeft" Opening="FilterFlyout_Opening" Closed="FilterFlyout_Closed">
+                            <MenuFlyoutItem Text="すべてのサブフォルダー" Tag="subfolders" Click="ScopeItem_Click"/>
+                            <MenuFlyoutItem Text="現在のフォルダーのみ" Tag="current" Click="ScopeItem_Click"/>
+                        </MenuFlyout>
+                    </DropDownButton.Flyout>
+                </DropDownButton>
+
+                <!-- 種類 -->
+                <DropDownButton x:Name="BtnKind" Height="28" Padding="8,2" FontSize="12">
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <FontIcon Glyph="&#xE8A9;" FontSize="12"/>
+                        <TextBlock x:Name="TxtKind" Text="種類: すべて" FontSize="12" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <DropDownButton.Flyout>
+                        <MenuFlyout Placement="BottomEdgeAlignedLeft" Opening="FilterFlyout_Opening" Closed="FilterFlyout_Closed">
+                            <MenuFlyoutItem Text="すべて" Tag="" Click="KindItem_Click"/>
+                            <MenuFlyoutSeparator/>
+                            <MenuFlyoutItem Text="フォルダー" Tag="folder" Click="KindItem_Click"/>
+                            <MenuFlyoutItem Text="画像" Tag="image" Click="KindItem_Click"/>
+                            <MenuFlyoutItem Text="動画" Tag="video" Click="KindItem_Click"/>
+                            <MenuFlyoutItem Text="音声" Tag="audio" Click="KindItem_Click"/>
+                            <MenuFlyoutItem Text="ドキュメント" Tag="document" Click="KindItem_Click"/>
+                            <MenuFlyoutItem Text="アーカイブ" Tag="archive" Click="KindItem_Click"/>
+                            <MenuFlyoutItem Text="アプリ / 実行ファイル" Tag="executable" Click="KindItem_Click"/>
+                        </MenuFlyout>
+                    </DropDownButton.Flyout>
+                </DropDownButton>
+
+                <!-- 更新日 -->
+                <DropDownButton x:Name="BtnDate" Height="28" Padding="8,2" FontSize="12">
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <FontIcon Glyph="&#xE787;" FontSize="12"/>
+                        <TextBlock x:Name="TxtDate" Text="更新日: すべて" FontSize="12" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <DropDownButton.Flyout>
+                        <MenuFlyout Placement="BottomEdgeAlignedLeft" Opening="FilterFlyout_Opening" Closed="FilterFlyout_Closed">
+                            <MenuFlyoutItem Text="すべて" Tag="" Click="DateItem_Click"/>
+                            <MenuFlyoutSeparator/>
+                            <MenuFlyoutItem Text="今日" Tag="today" Click="DateItem_Click"/>
+                            <MenuFlyoutItem Text="昨日" Tag="yesterday" Click="DateItem_Click"/>
+                            <MenuFlyoutItem Text="今週" Tag="week" Click="DateItem_Click"/>
+                            <MenuFlyoutItem Text="今月" Tag="month" Click="DateItem_Click"/>
+                            <MenuFlyoutItem Text="今年" Tag="year" Click="DateItem_Click"/>
+                        </MenuFlyout>
+                    </DropDownButton.Flyout>
+                </DropDownButton>
+
+                <!-- サイズ -->
+                <DropDownButton x:Name="BtnSize" Height="28" Padding="8,2" FontSize="12">
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <FontIcon Glyph="&#xE7B8;" FontSize="12"/>
+                        <TextBlock x:Name="TxtSize" Text="サイズ: すべて" FontSize="12" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <DropDownButton.Flyout>
+                        <MenuFlyout Placement="BottomEdgeAlignedLeft" Opening="FilterFlyout_Opening" Closed="FilterFlyout_Closed">
+                            <MenuFlyoutItem Text="すべて" Tag="" Click="SizeItem_Click"/>
+                            <MenuFlyoutSeparator/>
+                            <MenuFlyoutItem Text="空 (0 KB)" Tag="empty" Click="SizeItem_Click"/>
+                            <MenuFlyoutItem Text="極小 (0 〜 10 KB)" Tag="tiny" Click="SizeItem_Click"/>
+                            <MenuFlyoutItem Text="小 (10 KB 〜 1 MB)" Tag="small" Click="SizeItem_Click"/>
+                            <MenuFlyoutItem Text="中 (1 〜 16 MB)" Tag="medium" Click="SizeItem_Click"/>
+                            <MenuFlyoutItem Text="大 (16 〜 128 MB)" Tag="large" Click="SizeItem_Click"/>
+                            <MenuFlyoutItem Text="特大 (128 MB 以上)" Tag="huge" Click="SizeItem_Click"/>
+                        </MenuFlyout>
+                    </DropDownButton.Flyout>
+                </DropDownButton>
+
+                <!-- 検索オプション -->
+                <DropDownButton x:Name="BtnOptions" Height="28" Padding="8,2" FontSize="12">
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <FontIcon Glyph="&#xE713;" FontSize="12"/>
+                        <TextBlock Text="オプション" FontSize="12" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <DropDownButton.Flyout>
+                        <MenuFlyout Placement="BottomEdgeAlignedLeft" Opening="FilterFlyout_Opening" Closed="FilterFlyout_Closed">
+                            <ToggleMenuFlyoutItem x:Name="OptSearchContent" Text="ファイル内容も検索 (最大 4MB)" Click="OptSearchContent_Click"/>
+                            <ToggleMenuFlyoutItem x:Name="OptCaseSensitive" Text="大文字・小文字を区別" Click="OptCaseSensitive_Click"/>
+                            <ToggleMenuFlyoutItem x:Name="OptShowHidden" Text="隠しファイルを含める" Click="OptShowHidden_Click"/>
+                        </MenuFlyout>
+                    </DropDownButton.Flyout>
+                </DropDownButton>
+            </StackPanel>
+
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <Button x:Name="BtnStopSearch" Height="28" Padding="8,2" Visibility="Collapsed" Click="BtnStopSearch_Click" ToolTipService.ToolTip="バックグラウンド検索を停止">
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <FontIcon Glyph="&#xE71A;" FontSize="11"/>
+                        <TextBlock Text="停止" FontSize="12" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+                <Button x:Name="BtnCloseSearch" Height="28" Padding="8,2" Click="BtnCloseSearch_Click" ToolTipService.ToolTip="検索を閉じる (Esc)">
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <FontIcon Glyph="&#xE711;" FontSize="11"/>
+                        <TextBlock Text="検索を閉じる" FontSize="12" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+        </Grid>
+    </Border>
+</UserControl>

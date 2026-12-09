@@ -525,6 +525,29 @@ namespace FastExplorer
         public object? Tag { get; set; }
         public string? ShortcutPath { get; set; }
 
+        private string _parentFolderDisplay = string.Empty;
+        public string ParentFolderDisplay
+        {
+            get => _parentFolderDisplay;
+            set => SetField(ref _parentFolderDisplay, value);
+        }
+
+        private bool _isSearchResultMode;
+        public bool IsSearchResultMode
+        {
+            get => _isSearchResultMode;
+            set
+            {
+                if (SetField(ref _isSearchResultMode, value))
+                {
+                    OnPropertyChanged(nameof(FolderColumnVisibility));
+                    OnPropertyChanged(nameof(RowWidth));
+                }
+            }
+        }
+
+        public Visibility FolderColumnVisibility => _isSearchResultMode ? Visibility.Visible : Visibility.Collapsed;
+
         public string Extension
         {
             get

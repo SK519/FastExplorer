@@ -57,8 +57,45 @@ namespace FastExplorer.Services
                 : DateTime.MinValue;
     }
 
+    internal sealed class NativeSearchOptionsDto
+    {
+        [JsonPropertyName("roots")]
+        public List<string> Roots { get; set; } = [];
+
+        [JsonPropertyName("query")]
+        public string Query { get; set; } = string.Empty;
+
+        [JsonPropertyName("show_hidden")]
+        public bool ShowHidden { get; set; }
+
+        [JsonPropertyName("include_subfolders")]
+        public bool IncludeSubfolders { get; set; } = true;
+
+        [JsonPropertyName("skip_root_direct")]
+        public bool SkipRootDirect { get; set; }
+
+        [JsonPropertyName("case_sensitive")]
+        public bool CaseSensitive { get; set; }
+
+        [JsonPropertyName("search_content")]
+        public bool SearchContent { get; set; }
+
+        [JsonPropertyName("max_content_bytes")]
+        public ulong MaxContentBytes { get; set; } = 4 * 1024 * 1024;
+
+        [JsonPropertyName("kind_filter")]
+        public string? KindFilter { get; set; }
+
+        [JsonPropertyName("date_filter")]
+        public string? DateFilter { get; set; }
+
+        [JsonPropertyName("size_filter")]
+        public string? SizeFilter { get; set; }
+    }
+
     [JsonSerializable(typeof(List<NativeArchiveEntryDto>))]
     [JsonSerializable(typeof(List<NativeSearchHitDto>))]
+    [JsonSerializable(typeof(NativeSearchOptionsDto))]
     [JsonSerializable(typeof(List<string>))]
     internal partial class NativeArchiveJsonContext : JsonSerializerContext
     {
@@ -181,6 +218,14 @@ namespace FastExplorer.Services
             string keyword,
             int showHidden,
             int skipRootDirect,
+            nint batchCb,
+            nint userData,
+            int* cancelFlag,
+            out nint outError);
+
+        [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
+        private static partial int fa_search_advanced(
+            string optionsJson,
             nint batchCb,
             nint userData,
             int* cancelFlag,

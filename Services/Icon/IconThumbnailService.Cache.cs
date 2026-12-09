@@ -20,6 +20,46 @@ namespace FastExplorer.Services
                 _thumbnailSourceCache.Clear();
                 _imageSourceKeys.Clear();
                 _thumbnailSourceKeys.Clear();
+                _imageSourceNodes.Clear();
+                _thumbnailSourceNodes.Clear();
+            }
+        }
+
+        private void TouchImageKey(string key)
+        {
+            if (Monitor.TryEnter(_lruLock))
+            {
+                try
+                {
+                    if (_imageSourceNodes.TryGetValue(key, out var node) && node.List == _imageSourceKeys && node != _imageSourceKeys.Last)
+                    {
+                        _imageSourceKeys.Remove(node);
+                        _imageSourceKeys.AddLast(node);
+                    }
+                }
+                finally
+                {
+                    Monitor.Exit(_lruLock);
+                }
+            }
+        }
+
+        private void TouchThumbnailKey(string key)
+        {
+            if (Monitor.TryEnter(_lruLock))
+            {
+                try
+                {
+                    if (_thumbnailSourceNodes.TryGetValue(key, out var node) && node.List == _thumbnailSourceKeys && node != _thumbnailSourceKeys.Last)
+                    {
+                        _thumbnailSourceKeys.Remove(node);
+                        _thumbnailSourceKeys.AddLast(node);
+                    }
+                }
+                finally
+                {
+                    Monitor.Exit(_lruLock);
+                }
             }
         }
 
@@ -85,9 +125,13 @@ namespace FastExplorer.Services
                 return "drive::" + sizePrefix + item.FullPath.ToUpperInvariant();
             }
 
-            // フォルダーはそれぞれの固有パスをキーにしてキャッシュ
+            // フォルダーはカスタム属性やサムネイル対象でなければ共有キーを使用
             if (item.IsDirectory)
             {
+                if (!item.AllowThumbnail && !item.HasCustomFolderAttribute)
+                {
+                    return "special::small::folder";
+                }
                 return "folder::" + sizePrefix + item.FullPath.ToLowerInvariant();
             }
 
@@ -95,7 +139,11 @@ namespace FastExplorer.Services
             string ext = item.Extension;
             if (item.AllowThumbnail)
             {
-                return "file::" + sizePrefix + item.FullPath.ToLowerInvariant();
+                if (MediaPreviewExtensions.Contains(ext) || string.IsNullOrEmpty(ext) || CustomIconExtensions.Contains(ext))
+                {
+                    return "file::" + sizePrefix + item.FullPath.ToLowerInvariant();
+                }
+                return "ext::large::" + ext;
             }
             if (string.IsNullOrEmpty(ext) || CustomIconExtensions.Contains(ext))
             {
@@ -133,6 +181,7 @@ namespace FastExplorer.Services
                     string key = GetCacheKey(item);
                     if (_thumbnailSourceCache.TryGetValue(key, out var cachedThumb))
                     {
+                        TouchThumbnailKey(key);
                         _dispatcherQueue?.TryEnqueue(DispatcherQueuePriority.Low, () =>
                         {
                             if (gen == Volatile.Read(ref _queueGeneration))
@@ -142,6 +191,7 @@ namespace FastExplorer.Services
                     }
                     if (_imageSourceCache.TryGetValue(key, out var cachedSrc))
                     {
+                        TouchImageKey(key);
                         _dispatcherQueue?.TryEnqueue(DispatcherQueuePriority.Low, () =>
                         {
                             if (gen == Volatile.Read(ref _queueGeneration))
@@ -196,6 +246,11 @@ namespace FastExplorer.Services
                     if (_thumbnailSourceCache.ContainsKey(key))
                     {
                         _thumbnailSourceCache[key] = source;
+                        if (_thumbnailSourceNodes.TryGetValue(key, out var existingNode) && existingNode.List == _thumbnailSourceKeys)
+                        {
+                            _thumbnailSourceKeys.Remove(existingNode);
+                            _thumbnailSourceKeys.AddLast(existingNode);
+                        }
                         return;
                     }
 
@@ -203,11 +258,12 @@ namespace FastExplorer.Services
                     {
                         string oldestKey = _thumbnailSourceKeys.First.Value;
                         _thumbnailSourceKeys.RemoveFirst();
+                        _thumbnailSourceNodes.Remove(oldestKey);
                         _thumbnailSourceCache.TryRemove(oldestKey, out _);
                     }
 
                     _thumbnailSourceCache[key] = source;
-                    _thumbnailSourceKeys.AddLast(key);
+                    _thumbnailSourceNodes[key] = _thumbnailSourceKeys.AddLast(key);
                 }
                 return;
             }
@@ -227,6 +283,11 @@ namespace FastExplorer.Services
                 if (_imageSourceCache.ContainsKey(key))
                 {
                     _imageSourceCache[key] = source;
+                    if (_imageSourceNodes.TryGetValue(key, out var existingNode) && existingNode.List == _imageSourceKeys)
+                    {
+                        _imageSourceKeys.Remove(existingNode);
+                        _imageSourceKeys.AddLast(existingNode);
+                    }
                     return;
                 }
 
@@ -234,11 +295,12 @@ namespace FastExplorer.Services
                 {
                     string oldestKey = _imageSourceKeys.First.Value;
                     _imageSourceKeys.RemoveFirst();
+                    _imageSourceNodes.Remove(oldestKey);
                     _imageSourceCache.TryRemove(oldestKey, out _);
                 }
 
                 _imageSourceCache[key] = source;
-                _imageSourceKeys.AddLast(key);
+                _imageSourceNodes[key] = _imageSourceKeys.AddLast(key);
             }
         }
 
@@ -251,12 +313,14 @@ namespace FastExplorer.Services
                 {
                     string oldestKey = _imageSourceKeys.First.Value;
                     _imageSourceKeys.RemoveFirst();
+                    _imageSourceNodes.Remove(oldestKey);
                     _imageSourceCache.TryRemove(oldestKey, out _);
                 }
                 while (_thumbnailSourceKeys.Count > thumbKeep && _thumbnailSourceKeys.First != null)
                 {
                     string oldestKey = _thumbnailSourceKeys.First.Value;
                     _thumbnailSourceKeys.RemoveFirst();
+                    _thumbnailSourceNodes.Remove(oldestKey);
                     _thumbnailSourceCache.TryRemove(oldestKey, out _);
                 }
             }
@@ -270,6 +334,7 @@ namespace FastExplorer.Services
                 {
                     string oldestKey = _thumbnailSourceKeys.First.Value;
                     _thumbnailSourceKeys.RemoveFirst();
+                    _thumbnailSourceNodes.Remove(oldestKey);
                     _thumbnailSourceCache.TryRemove(oldestKey, out _);
                 }
             }
@@ -298,9 +363,9 @@ namespace FastExplorer.Services
                 return false;
             }
 
-            if (_thumbnailSourceCache.TryGetValue(cacheKey, out var existingThumb) ||
-                _imageSourceCache.TryGetValue(cacheKey, out existingThumb))
+            if (_thumbnailSourceCache.TryGetValue(cacheKey, out var existingThumb))
             {
+                TouchThumbnailKey(cacheKey);
                 if (_dispatcherQueue.HasThreadAccess)
                 {
                     if (gen == Volatile.Read(ref _queueGeneration))
@@ -312,6 +377,24 @@ namespace FastExplorer.Services
                     {
                         if (gen == Volatile.Read(ref _queueGeneration))
                             item.Icon = existingThumb;
+                    });
+                }
+                return false;
+            }
+            if (_imageSourceCache.TryGetValue(cacheKey, out var existingImg))
+            {
+                TouchImageKey(cacheKey);
+                if (_dispatcherQueue.HasThreadAccess)
+                {
+                    if (gen == Volatile.Read(ref _queueGeneration))
+                        item.Icon = existingImg;
+                }
+                else
+                {
+                    _dispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+                    {
+                        if (gen == Volatile.Read(ref _queueGeneration))
+                            item.Icon = existingImg;
                     });
                 }
                 return false;

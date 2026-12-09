@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using FastExplorer.Core;
 using FastExplorer.Models;
 using FastExplorer.Services;
@@ -9,22 +12,29 @@ namespace FastExplorer
 {
     public partial class NavigationTabItem
     {
-        private void StartSubfolderSearch(string searchKeyword, string rootPath)
+        private void StartSubfolderSearch(string searchKeyword, string rootPath, int debounceMs = 0)
         {
             CancelSubfolderSearch();
-            var cts = new System.Threading.CancellationTokenSource();
+            var cts = new CancellationTokenSource();
             _searchCts = cts;
             var token = cts.Token;
-            _isSearchingSubfolders = true;
+            var filterSnapshot = BuildSearchFilterOptions();
+            string querySnapshot = searchKeyword ?? string.Empty;
+            IsSearchingSubfolders = true;
 
-            // 初期探索対象のサブフォルダー一覧 (直下の通常フォルダー)
             var initialDirs = new List<string>();
             var existingUiPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             lock (_allItems)
             {
+                foreach (var item in Items)
+                {
+                    if (!string.IsNullOrEmpty(item.FullPath))
+                    {
+                        existingUiPaths.Add(item.FullPath);
+                    }
+                }
                 foreach (var item in _allItems)
                 {
-                    existingUiPaths.Add(item.FullPath);
                     if (item.IsDirectory && !item.IsReparsePoint && !string.IsNullOrEmpty(item.FullPath))
                     {
                         initialDirs.Add(item.FullPath);
@@ -34,18 +44,69 @@ namespace FastExplorer
 
             UpdateStatusText();
 
-            System.Threading.Tasks.Task.Run(() =>
+            Task.Run(async () =>
             {
                 try
                 {
-                    bool showHidden = ConfigService.Current.Ui.ShowHiddenFiles;
+                    if (debounceMs > 0)
+                    {
+                        await Task.Delay(debounceMs, token);
+                    }
+                    if (token.IsCancellationRequested) return;
 
-                    // Rust ネイティブ並列サブフォルダー検索 (非ヒットファイルのマネージドアロケーションゼロ & マルチコア並列)
-                    if (NativeArchiveInterop.SearchSubfolders(
-                            rootPath,
-                            searchKeyword,
-                            showHidden,
-                            skipRootDirect: true,
+                    // 1. アーカイブ内部の仮想検索
+                    if (ArchiveService.IsArchiveOrSubPath(rootPath, out string archiveFile, out string internalSubPath))
+                    {
+                        RunArchiveSearch(archiveFile, internalSubPath, querySnapshot, filterSnapshot, existingUiPaths, token);
+                        return;
+                    }
+
+                    bool showHidden = ConfigService.Current.Ui.ShowHiddenFiles;
+                    bool isThisPcOrHome = rootPath.Equals("ThisPC", StringComparison.OrdinalIgnoreCase) ||
+                                          rootPath.Equals("Home", StringComparison.OrdinalIgnoreCase);
+
+                    var searchRoots = new List<string>();
+                    if (isThisPcOrHome)
+                    {
+                        foreach (var drive in DriveInfo.GetDrives())
+                        {
+                            try
+                            {
+                                if (drive.IsReady && drive.DriveType == DriveType.Fixed)
+                                {
+                                    searchRoots.Add(drive.RootDirectory.FullName);
+                                }
+                            }
+                            catch { }
+                        }
+                    }
+                    else if (Directory.Exists(rootPath))
+                    {
+                        searchRoots.Add(rootPath);
+                    }
+
+                    if (searchRoots.Count == 0) return;
+
+                    var parsedQuery = SearchQuery.Parse(querySnapshot, filterSnapshot);
+                    bool skipRootDirect = !isThisPcOrHome && !parsedQuery.HasContentTerms && filterSnapshot.IncludeSubfolders;
+
+                    var nativeOpts = new NativeSearchOptionsDto
+                    {
+                        Roots = searchRoots,
+                        Query = querySnapshot,
+                        ShowHidden = showHidden,
+                        IncludeSubfolders = filterSnapshot.IncludeSubfolders,
+                        SkipRootDirect = skipRootDirect,
+                        CaseSensitive = filterSnapshot.CaseSensitive,
+                        SearchContent = filterSnapshot.SearchContent,
+                        MaxContentBytes = 4 * 1024 * 1024,
+                        KindFilter = string.IsNullOrWhiteSpace(filterSnapshot.KindFilter) ? null : filterSnapshot.KindFilter,
+                        DateFilter = string.IsNullOrWhiteSpace(filterSnapshot.DateFilter) ? null : filterSnapshot.DateFilter,
+                        SizeFilter = string.IsNullOrWhiteSpace(filterSnapshot.SizeFilter) ? null : filterSnapshot.SizeFilter
+                    };
+
+                    if (NativeArchiveInterop.SearchAdvanced(
+                            nativeOpts,
                             hits =>
                             {
                                 if (token.IsCancellationRequested) return;
@@ -81,19 +142,24 @@ namespace FastExplorer
                                         FileType = fileType,
                                         IsHidden = isHidden,
                                         IsReadOnly = isReadOnly,
-                                        GlyphIcon = glyphIcon
+                                        GlyphIcon = glyphIcon,
+                                        IsSearchResultMode = true,
+                                        ParentFolderDisplay = FormatParentFolderDisplay(h.FullPath, isThisPcOrHome ? null : rootPath)
                                     });
                                 }
 
                                 if (converted.Count > 0)
                                 {
-                                    EnqueueBatchToUI(converted, searchKeyword, existingUiPaths, token);
+                                    EnqueueBatchToUI(converted, querySnapshot, existingUiPaths, token);
                                 }
                             },
                             token))
                     {
                         return;
                     }
+
+                    // フォールバック (fast_archive.dll 不在時)
+                    if (isThisPcOrHome) return;
 
                     var visitedDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { rootPath };
                     var dirQueue = new Queue<string>(initialDirs);
@@ -121,8 +187,8 @@ namespace FastExplorer
                         {
                             if (token.IsCancellationRequested) return;
 
-                            // サブフォルダーの再帰キュー追加 (ジャンクション・リパースポイントは無限ループ防止のため除外)
-                            if (item.IsDirectory && !item.IsReparsePoint && !string.IsNullOrEmpty(item.FullPath))
+                            if (filterSnapshot.IncludeSubfolders &&
+                                item.IsDirectory && !item.IsReparsePoint && !string.IsNullOrEmpty(item.FullPath))
                             {
                                 string dirName = item.Name;
                                 if (!dirName.Equals("$Recycle.Bin", StringComparison.OrdinalIgnoreCase) &&
@@ -132,28 +198,26 @@ namespace FastExplorer
                                 }
                             }
 
-                            // 検索キーワードとのマッチング判定
-                            if (item.Name.Contains(searchKeyword, StringComparison.OrdinalIgnoreCase))
+                            if (parsedQuery.Matches(item))
                             {
+                                item.IsSearchResultMode = true;
+                                item.ParentFolderDisplay = FormatParentFolderDisplay(item.FullPath, rootPath);
                                 batch.Add(item);
 
-                                // 30件蓄積、または150ms経過でUIへ逐次反映
                                 if (batch.Count >= 30 || (batch.Count > 0 && stopwatch.ElapsedMilliseconds >= 150))
                                 {
                                     var currentBatch = batch;
                                     batch = new List<FileItem>(64);
                                     stopwatch.Restart();
-
-                                    EnqueueBatchToUI(currentBatch, searchKeyword, existingUiPaths, token);
+                                    EnqueueBatchToUI(currentBatch, querySnapshot, existingUiPaths, token);
                                 }
                             }
                         }
                     }
 
-                    // 残りのバッチを反映
                     if (batch.Count > 0 && !token.IsCancellationRequested)
                     {
-                        EnqueueBatchToUI(batch, searchKeyword, existingUiPaths, token);
+                        EnqueueBatchToUI(batch, querySnapshot, existingUiPaths, token);
                     }
                 }
                 catch (OperationCanceledException)
@@ -172,7 +236,7 @@ namespace FastExplorer
                         {
                             if (!token.IsCancellationRequested && _searchCts == cts)
                             {
-                                _isSearchingSubfolders = false;
+                                IsSearchingSubfolders = false;
                                 UpdateStatusText();
                             }
                         });
@@ -181,7 +245,114 @@ namespace FastExplorer
             }, token);
         }
 
-        private void EnqueueBatchToUI(List<FileItem> batch, string searchKeyword, HashSet<string> existingSet, System.Threading.CancellationToken token)
+        private void RunArchiveSearch(
+            string archiveFile,
+            string internalSubPath,
+            string querySnapshot,
+            SearchFilterOptions filterSnapshot,
+            HashSet<string> existingUiPaths,
+            CancellationToken token)
+        {
+            var nativeEntries = NativeArchiveInterop.ListEntries(archiveFile);
+            if (nativeEntries == null || token.IsCancellationRequested) return;
+
+            var query = SearchQuery.Parse(querySnapshot, filterSnapshot);
+            string normalizedPrefix = string.IsNullOrEmpty(internalSubPath)
+                ? string.Empty
+                : internalSubPath.Replace('\\', '/').Trim('/') + "/";
+
+            var batch = new List<FileItem>(64);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var entry in nativeEntries)
+            {
+                if (token.IsCancellationRequested) return;
+                if (string.IsNullOrEmpty(entry.Key)) continue;
+
+                string key = entry.Key.Replace('\\', '/').TrimStart('/');
+                if (!string.IsNullOrEmpty(normalizedPrefix))
+                {
+                    if (!key.StartsWith(normalizedPrefix, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                }
+
+                string trimmedKey = key.TrimEnd('/');
+                if (string.IsNullOrEmpty(trimmedKey)) continue;
+                int lastSlash = trimmedKey.LastIndexOf('/');
+                string name = lastSlash >= 0 ? trimmedKey[(lastSlash + 1)..] : trimmedKey;
+                string parentRel = lastSlash >= 0 ? trimmedKey[..lastSlash] : string.Empty;
+                string fullVirtualPath = Path.Combine(archiveFile, trimmedKey.Replace('/', '\\'));
+
+                if (!seen.Add(fullVirtualPath)) continue;
+
+                string fileType;
+                string glyphIcon;
+                if (entry.IsDirectory)
+                {
+                    fileType = "フォルダー";
+                    glyphIcon = "\uE8B7";
+                }
+                else
+                {
+                    NativeFileScanner.GetFileInfoForExtension(Path.GetExtension(name.AsSpan()), out fileType, out glyphIcon);
+                }
+
+                var item = new FileItem
+                {
+                    Name = name,
+                    FullPath = fullVirtualPath,
+                    IsDirectory = entry.IsDirectory,
+                    SizeInBytes = entry.IsDirectory ? 0 : entry.Size,
+                    DateModified = entry.LastModifiedTime ?? DateTime.MinValue,
+                    FileType = fileType,
+                    GlyphIcon = glyphIcon,
+                    IsSearchResultMode = true,
+                    ParentFolderDisplay = string.IsNullOrEmpty(parentRel) ? Path.GetFileName(archiveFile) : parentRel.Replace('/', '\\')
+                };
+
+                if (query.Matches(item))
+                {
+                    batch.Add(item);
+                    if (batch.Count >= 50)
+                    {
+                        var toSend = batch;
+                        batch = new List<FileItem>(64);
+                        EnqueueBatchToUI(toSend, querySnapshot, existingUiPaths, token);
+                    }
+                }
+            }
+
+            if (batch.Count > 0 && !token.IsCancellationRequested)
+            {
+                EnqueueBatchToUI(batch, querySnapshot, existingUiPaths, token);
+            }
+        }
+
+        private static string FormatParentFolderDisplay(string fullPath, string? rootPath)
+        {
+            string? parentDir = Path.GetDirectoryName(fullPath);
+            if (string.IsNullOrEmpty(parentDir)) return string.Empty;
+
+            if (!string.IsNullOrEmpty(rootPath))
+            {
+                try
+                {
+                    string normRoot = rootPath.TrimEnd('\\', '/');
+                    if (parentDir.Equals(normRoot, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return ".";
+                    }
+                    if (parentDir.StartsWith(normRoot + "\\", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return parentDir[(normRoot.Length + 1)..];
+                    }
+                }
+                catch { }
+            }
+            return parentDir;
+        }
+
+        private void EnqueueBatchToUI(List<FileItem> batch, string searchKeyword, HashSet<string> existingSet, CancellationToken token)
         {
             DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
             {
@@ -210,10 +381,13 @@ namespace FastExplorer
 
                 if (toAdd.Count > 0)
                 {
+                    int existingCount = Items.Count;
                     Items.AddRange(toAdd);
-                    foreach (var item in toAdd)
+                    int prefetchBudget = Math.Max(0, 48 - existingCount);
+                    int limit = Math.Min(toAdd.Count, prefetchBudget);
+                    for (int i = 0; i < limit; i++)
                     {
-                        IconThumbnailService.Instance.Enqueue(item);
+                        IconThumbnailService.Instance.Enqueue(toAdd[i]);
                     }
                 }
 
