@@ -41,7 +41,11 @@ namespace FastExplorer
             };
             AddressBar.SearchFilterEscaped += () =>
             {
+                _isSearchBoxFocused = false;
+                SearchFilterBar?.ResetInteractionState();
+                AddressBar?.SetSearchFilterText(string.Empty);
                 CurrentTab?.ClearSearch();
+                if (CurrentTab != null) SyncSearchUiForTab(CurrentTab);
                 ActiveListControl?.Focus(FocusState.Programmatic);
             };
             AddressBar.SearchStopRequested += () => CurrentTab?.StopSearch();
@@ -51,6 +55,7 @@ namespace FastExplorer
                 if (CurrentTab != null) SyncSearchUiForTab(CurrentTab);
             };
             AddressBar.AddressInputRequested += () => SwitchToAddressInput();
+            AddressBar.AddressInputClosed += () => ActiveListControl?.Focus(FocusState.Programmatic);
             AddressBar.AddressNavigateRequested += ExecuteAddressNavigation;
             AddressBar.BreadcrumbItemClicked += item =>
             {
@@ -60,7 +65,11 @@ namespace FastExplorer
                 }
                 if (CurrentTab != null && CurrentTab.IsSearchMode && item.FullPath.Equals(CurrentTab.CurrentPath, StringComparison.OrdinalIgnoreCase))
                 {
+                    _isSearchBoxFocused = false;
+                    SearchFilterBar?.ResetInteractionState();
+                    AddressBar?.SetSearchFilterText(string.Empty);
                     CurrentTab.ClearSearch();
+                    SyncSearchUiForTab(CurrentTab);
                     return;
                 }
                 CurrentTab?.NavigateTo(item.FullPath);
@@ -100,8 +109,11 @@ namespace FastExplorer
                 SearchFilterBar.StopSearchRequested += () => CurrentTab?.StopSearch();
                 SearchFilterBar.CloseSearchRequested += () =>
                 {
+                    _isSearchBoxFocused = false;
+                    SearchFilterBar?.ResetInteractionState();
                     AddressBar?.SetSearchFilterText(string.Empty);
                     CurrentTab?.ClearSearch();
+                    if (CurrentTab != null) SyncSearchUiForTab(CurrentTab);
                     ActiveListControl?.Focus(FocusState.Programmatic);
                 };
             }

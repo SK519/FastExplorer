@@ -14,6 +14,12 @@ namespace FastExplorer.Views.MainWindow.Navigation
 
         public bool IsInteracting => _openFlyoutCount > 0 || _hasFocus;
 
+        public void ResetInteractionState()
+        {
+            _openFlyoutCount = 0;
+            _hasFocus = false;
+        }
+
         public event Action? InteractionChanged;
         public event Action<bool>? IncludeSubfoldersChanged;
         public event Action<string>? KindFilterChanged;

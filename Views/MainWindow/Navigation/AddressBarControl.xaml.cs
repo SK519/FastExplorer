@@ -34,6 +34,7 @@ namespace FastExplorer.Views.MainWindow.Navigation
         public event Action? SearchStopRequested;
         public event Action<bool>? SearchBoxFocusChanged;
         public event Action? AddressInputRequested;
+        public event Action? AddressInputClosed;
         public event Action<string>? AddressNavigateRequested;
         public event Action<BreadcrumbItem>? BreadcrumbItemClicked;
         public event Action<BreadcrumbItem>? BreadcrumbItemMiddleClicked;
@@ -180,9 +181,9 @@ namespace FastExplorer.Views.MainWindow.Navigation
         {
             _selectedSuggestion = null;
             _isNavigatingWithArrows = false;
-            AddressSuggestBox.Visibility = Visibility.Collapsed;
             BreadcrumbContainer.Visibility = Visibility.Visible;
             HistoryDropDownButton.Visibility = Visibility.Visible;
+            AddressSuggestBox.Visibility = Visibility.Collapsed;
         }
 
         private void BackButton_Click(object sender, RoutedEventArgs e) => BackRequested?.Invoke(sender, e);
@@ -312,10 +313,7 @@ namespace FastExplorer.Views.MainWindow.Navigation
                     var focused = FocusManager.GetFocusedElement(this.XamlRoot) as DependencyObject;
                     if (focused != null &&
                         (focused == SearchFilterBox ||
-                         Helpers.VisualTreeExtensions.FindParent<AutoSuggestBox>(focused) == SearchFilterBox ||
-                         Helpers.VisualTreeExtensions.FindParent<FlyoutPresenter>(focused) != null ||
-                         Helpers.VisualTreeExtensions.FindParent<MenuFlyoutPresenter>(focused) != null ||
-                         Helpers.VisualTreeExtensions.FindParent<SearchFilterBarControl>(focused) != null))
+                         Helpers.VisualTreeExtensions.FindParent<AutoSuggestBox>(focused) == SearchFilterBox))
                     {
                         return;
                     }
@@ -471,6 +469,7 @@ namespace FastExplorer.Views.MainWindow.Navigation
             _selectedSuggestion = null;
             _isNavigatingWithArrows = false;
             string path = chosenItem?.Path ?? args.QueryText?.Trim() ?? string.Empty;
+            AddressInputClosed?.Invoke();
             SwitchToBreadcrumbs();
             if (!string.IsNullOrEmpty(path))
             {
@@ -488,6 +487,7 @@ namespace FastExplorer.Views.MainWindow.Navigation
             {
                 _selectedSuggestion = null;
                 _isNavigatingWithArrows = false;
+                AddressInputClosed?.Invoke();
                 SwitchToBreadcrumbs();
                 e.Handled = true;
             }
@@ -537,7 +537,8 @@ namespace FastExplorer.Views.MainWindow.Navigation
                 var focused = FocusManager.GetFocusedElement(this.XamlRoot);
                 if (focused is DependencyObject dep)
                 {
-                    if (Helpers.VisualTreeExtensions.FindParent<AutoSuggestBox>(dep) != null ||
+                    if (dep == AddressSuggestBox ||
+                        Helpers.VisualTreeExtensions.FindParent<AutoSuggestBox>(dep) == AddressSuggestBox ||
                         Helpers.VisualTreeExtensions.FindParent<FlyoutPresenter>(dep) != null ||
                         Helpers.VisualTreeExtensions.FindParent<MenuFlyoutPresenter>(dep) != null ||
                         Helpers.VisualTreeExtensions.FindParent<ListViewItem>(dep) != null)
