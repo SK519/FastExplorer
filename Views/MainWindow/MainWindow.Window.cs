@@ -266,6 +266,8 @@ namespace FastExplorer
             ConfigService.Current.Startup.ResidentOnBoot &&
             App.OpenWindows.Count <= 1;
 
+        private bool _isHidePending;
+
         private void MainWindow_AppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
         {
             if (_isPrimaryWindow)
@@ -276,7 +278,21 @@ namespace FastExplorer
             if (ShouldHideInsteadOfClose())
             {
                 args.Cancel = true;
-                HideToBackground();
+                if (!_isHidePending)
+                {
+                    _isHidePending = true;
+                    this.DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (_isHidePending && ShouldHideInsteadOfClose())
+                        {
+                            HideToBackground();
+                        }
+                        else
+                        {
+                            _isHidePending = false;
+                        }
+                    });
+                }
             }
         }
 
@@ -293,6 +309,7 @@ namespace FastExplorer
 
         public void HideToBackground()
         {
+            _isHidePending = false;
             if (IsHiddenInBackground) return;
             IsHiddenInBackground = true;
 
@@ -334,12 +351,14 @@ namespace FastExplorer
             _appliedUiViewScale = null;
             SettingsTabHostGrid.Children.Clear();
 
+            Win32Interop.ResetNonClientCaptionHover(WindowHandle);
             AppWindow.Hide();
             TrimWorkingMemory(aggressive: true);
         }
 
         public void RestoreFromBackground(string? initialPath = null, string? selectItemName = null)
         {
+            _isHidePending = false;
             bool wasHidden = IsHiddenInBackground;
             IsHiddenInBackground = false;
 
@@ -366,6 +385,15 @@ namespace FastExplorer
 
             if (wasHidden)
             {
+                SetupTitleBarTheme();
+                Win32Interop.ResetNonClientCaptionHover(WindowHandle);
+                this.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                {
+                    if (!IsHiddenInBackground)
+                    {
+                        Win32Interop.ResetNonClientCaptionHover(WindowHandle);
+                    }
+                });
                 if (!string.IsNullOrWhiteSpace(ConfigService.Current.Ui.BackgroundImagePath))
                 {
                     ApplyWallpaper();

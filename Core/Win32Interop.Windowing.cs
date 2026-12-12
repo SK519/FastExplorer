@@ -36,6 +36,65 @@ namespace FastExplorer.Core
         [LibraryImport("user32.dll")]
         public static partial nint SetFocus(nint hWnd);
 
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RECT
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
+
+        [LibraryImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static partial bool GetWindowRect(nint hWnd, out RECT lpRect);
+
+        [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)]
+        public static partial nint FindWindowExW(nint hWndParent, nint hWndChildAfter, string? lpszClass, string? lpszWindow);
+
+        public static void ResetNonClientCaptionHover(nint hWnd)
+        {
+            if (hWnd == nint.Zero) return;
+            try
+            {
+                const uint WM_CANCELMODE = 0x001F;
+                const uint WM_NCMOUSEMOVE = 0x00A0;
+                const uint WM_NCMOUSELEAVE = 0x02A2;
+                const uint WM_MOUSEMOVE = 0x0200;
+                const uint WM_MOUSELEAVE = 0x02A3;
+                const nuint HTCAPTION = 2;
+
+                int x = 40;
+                int y = 12;
+                if (GetWindowRect(hWnd, out RECT rect))
+                {
+                    x = rect.Left + 40;
+                    y = rect.Top + 12;
+                }
+
+                nint screenLParam = (nint)(((y & 0xFFFF) << 16) | (x & 0xFFFF));
+                nint clientLParam = (nint)((12 << 16) | 40);
+
+                ReleaseCapture();
+                SendMessage(hWnd, WM_CANCELMODE, 0, 0);
+                SendMessage(hWnd, WM_NCMOUSEMOVE, HTCAPTION, screenLParam);
+                SendMessage(hWnd, WM_NCMOUSELEAVE, 0, 0);
+                SendMessage(hWnd, WM_MOUSEMOVE, 0, clientLParam);
+                SendMessage(hWnd, WM_MOUSELEAVE, 0, 0);
+
+                nint child = FindWindowExW(hWnd, nint.Zero, null, null);
+                while (child != nint.Zero)
+                {
+                    PostMessage(child, WM_NCMOUSEMOVE, (nint)HTCAPTION, screenLParam);
+                    PostMessage(child, WM_NCMOUSELEAVE, nint.Zero, nint.Zero);
+                    PostMessage(child, WM_MOUSEMOVE, nint.Zero, clientLParam);
+                    PostMessage(child, WM_MOUSELEAVE, nint.Zero, nint.Zero);
+                    child = FindWindowExW(hWnd, child, null, null);
+                }
+            }
+            catch { }
+        }
+
         public const int SW_RESTORE = 9;
         public const int SW_SHOW = 5;
         public const int SW_SHOWDEFAULT = 10;
