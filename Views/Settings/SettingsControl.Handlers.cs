@@ -253,6 +253,20 @@ namespace FastExplorer.Views.Settings
             }
         }
 
+        private void ToggleResidentOnBoot_Toggled(object sender, RoutedEventArgs e)
+        {
+            if (_isInitializing) return;
+            bool isEnabled = ToggleResidentOnBoot.IsOn;
+            ConfigService.Current.Startup.ResidentOnBoot = isEnabled;
+            SystemIntegrationService.UpdateResidentModeRegistry(isEnabled);
+            ConfigService.Save();
+        }
+
+        private void ExitAppCompletely_Click(object sender, RoutedEventArgs e)
+        {
+            App.RequestFullExit();
+        }
+
         private void ClearCache_Click(object sender, RoutedEventArgs e)
         {
             IconThumbnailService.Instance.ClearCache();

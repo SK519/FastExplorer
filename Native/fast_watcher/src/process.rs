@@ -456,6 +456,56 @@ pub fn try_send_pipe_message(custom_args: Option<&str>) -> bool {
     true
 }
 
+pub fn prewarm_fast_explorer_background() {
+    if try_send_pipe_message(Some("--background")) {
+        return;
+    }
+
+    let Some(exe_path) = get_fast_explorer_exe_path() else {
+        return;
+    };
+    let exe_str = exe_path.to_string_lossy().to_string();
+    let dir_str = exe_path
+        .parent()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
+
+    let full_cmd = format!("\"{}\" --background", exe_str);
+    let mut full_cmd_w = to_wide_null(&full_cmd);
+    let dir_w = to_wide_null(&dir_str);
+
+    unsafe {
+        let si = STARTUPINFOW {
+            cb: std::mem::size_of::<STARTUPINFOW>() as u32,
+            dwFlags: STARTF_USESHOWWINDOW,
+            wShowWindow: 0, // SW_HIDE
+            ..Default::default()
+        };
+        let mut pi = PROCESS_INFORMATION::default();
+        if CreateProcessW(
+            None,
+            PWSTR(full_cmd_w.as_mut_ptr()),
+            None,
+            None,
+            false,
+            PROCESS_CREATION_FLAGS(0),
+            None,
+            if !dir_str.is_empty() {
+                PCWSTR(dir_w.as_ptr())
+            } else {
+                PCWSTR::null()
+            },
+            &si,
+            &mut pi,
+        )
+        .is_ok()
+        {
+            let _ = CloseHandle(pi.hThread);
+            let _ = CloseHandle(pi.hProcess);
+        }
+    }
+}
+
 pub fn launch_or_activate_fast_explorer(custom_args: Option<&str>) {
     // 1. Existing running instance via Named Pipe
     if try_send_pipe_message(custom_args) {

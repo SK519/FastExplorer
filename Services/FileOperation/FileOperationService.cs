@@ -136,10 +136,8 @@ namespace FastExplorer.Services
 
             try
             {
-                if (Win32Interop.IsClipboardFormatAvailable(Win32Interop.CF_HDROP)) return true;
-
-                var view = Clipboard.GetContent();
-                return view.Contains(StandardDataFormats.StorageItems) || view.Contains(StandardDataFormats.Text);
+                return Win32Interop.IsClipboardFormatAvailable(Win32Interop.CF_HDROP) ||
+                       Win32Interop.IsClipboardFormatAvailable(Win32Interop.CF_UNICODETEXT);
             }
             catch
             {

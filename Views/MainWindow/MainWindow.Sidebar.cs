@@ -61,10 +61,7 @@ namespace FastExplorer
                     IsExpanded = _isNetworkExpanded
                 }
             };
-            SyncSidebarItems(initialSkeleton);
-
-            // 詳細なピン留めフォルダー・ドライブ走査はバックグラウンドで並行実行
-            RefreshSidebar();
+            SyncSidebarItems(initialSkeleton, enqueueIcons: false);
         }
 
         private void OnQuickAccessPinnedItemsChanged()
@@ -228,7 +225,7 @@ namespace FastExplorer
             return newItems;
         }
 
-        private void SyncSidebarItems(List<FileItem> newItems)
+        private void SyncSidebarItems(List<FileItem> newItems, bool enqueueIcons = true)
         {
             while (SidebarItems.Count > newItems.Count)
             {
@@ -251,19 +248,19 @@ namespace FastExplorer
                     {
                         IconThumbnailService.Instance.ApplyImmediateDefaultIcon(target);
                         SidebarItems[i] = target;
-                        IconThumbnailService.Instance.Enqueue(target);
+                        if (enqueueIcons) IconThumbnailService.Instance.Enqueue(target);
                     }
                     else if (existing.Icon == null && !existing.IsSeparator)
                     {
                         IconThumbnailService.Instance.ApplyImmediateDefaultIcon(existing);
-                        IconThumbnailService.Instance.Enqueue(existing);
+                        if (enqueueIcons) IconThumbnailService.Instance.Enqueue(existing);
                     }
                 }
                 else
                 {
                     IconThumbnailService.Instance.ApplyImmediateDefaultIcon(target);
                     SidebarItems.Add(target);
-                    IconThumbnailService.Instance.Enqueue(target);
+                    if (enqueueIcons) IconThumbnailService.Instance.Enqueue(target);
                 }
             }
         }
@@ -340,13 +337,29 @@ namespace FastExplorer
                 _isPcExpanded = item.IsExpanded;
                 if (item.IsExpanded)
                 {
-                    var drives = NativeFileScanner.GetDrives();
-                    for (int i = 0; i < drives.Count; i++)
+                    System.Threading.Tasks.Task.Run(() =>
                     {
-                        drives[i].IndentLevel = 1;
-                        SidebarItems.Insert(index + 1 + i, drives[i]);
-                        IconThumbnailService.Instance.Enqueue(drives[i]);
-                    }
+                        var drives = NativeFileScanner.GetDrives();
+                        this.DispatcherQueue.TryEnqueue(() =>
+                        {
+                            if (!_isPcExpanded || !item.IsExpanded) return;
+                            int currentIdx = SidebarItems.IndexOf(item);
+                            if (currentIdx < 0) return;
+
+                            while (currentIdx + 1 < SidebarItems.Count && SidebarItems[currentIdx + 1].IndentLevel > 0)
+                            {
+                                SidebarItems.RemoveAt(currentIdx + 1);
+                            }
+
+                            for (int i = 0; i < drives.Count; i++)
+                            {
+                                drives[i].IndentLevel = 1;
+                                IconThumbnailService.Instance.ApplyImmediateDefaultIcon(drives[i]);
+                                SidebarItems.Insert(currentIdx + 1 + i, drives[i]);
+                                IconThumbnailService.Instance.Enqueue(drives[i]);
+                            }
+                        });
+                    });
                 }
                 else
                 {
@@ -392,13 +405,29 @@ namespace FastExplorer
                 _isNetworkExpanded = item.IsExpanded;
                 if (item.IsExpanded)
                 {
-                    var netItems = NativeFileScanner.GetNetworkPlaces();
-                    for (int i = 0; i < netItems.Count; i++)
+                    System.Threading.Tasks.Task.Run(() =>
                     {
-                        netItems[i].IndentLevel = 1;
-                        SidebarItems.Insert(index + 1 + i, netItems[i]);
-                        IconThumbnailService.Instance.Enqueue(netItems[i]);
-                    }
+                        var netItems = NativeFileScanner.GetNetworkPlaces();
+                        this.DispatcherQueue.TryEnqueue(() =>
+                        {
+                            if (!_isNetworkExpanded || !item.IsExpanded) return;
+                            int currentIdx = SidebarItems.IndexOf(item);
+                            if (currentIdx < 0) return;
+
+                            while (currentIdx + 1 < SidebarItems.Count && SidebarItems[currentIdx + 1].IndentLevel > 0)
+                            {
+                                SidebarItems.RemoveAt(currentIdx + 1);
+                            }
+
+                            for (int i = 0; i < netItems.Count; i++)
+                            {
+                                netItems[i].IndentLevel = 1;
+                                IconThumbnailService.Instance.ApplyImmediateDefaultIcon(netItems[i]);
+                                SidebarItems.Insert(currentIdx + 1 + i, netItems[i]);
+                                IconThumbnailService.Instance.Enqueue(netItems[i]);
+                            }
+                        });
+                    });
                 }
                 else
                 {

@@ -12,6 +12,27 @@ namespace FastExplorer
     {
         public static List<MainWindow> OpenWindows { get; } = [];
         public static Window? CurrentWindow => OpenWindows.LastOrDefault();
+        public static bool IsExiting { get; private set; }
+
+        public static void RequestFullExit()
+        {
+            if (IsExiting) return;
+            IsExiting = true;
+
+            foreach (var w in OpenWindows.ToList())
+            {
+                try { w.Close(); } catch { }
+            }
+
+            try
+            {
+                Current?.Exit();
+            }
+            catch
+            {
+                Environment.Exit(0);
+            }
+        }
 
         public App()
         {
@@ -56,6 +77,7 @@ namespace FastExplorer
             // 起動をブロックしないよう一時ファイル削除はバックグラウンドで実行
             System.Threading.Tasks.Task.Run(CleanTempFiles);
             InitializeComponent();
+            FastExplorer.Helpers.StartupProfiler.Mark("App.Ctor.Done");
         }
 
         private static void CleanTempFiles()
@@ -75,29 +97,48 @@ namespace FastExplorer
 
         protected override void OnLaunched(Microsoft.UI.Xaml.LaunchActivatedEventArgs args)
         {
+            FastExplorer.Helpers.StartupProfiler.Mark("App.OnLaunched");
             _appDispatcherQueue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
 
-            // Single Instance: 外部プロセスからの起動通知（フォルダーダブルクリック、ショートカット、/select 等）を処理
-            try
+            string[] cmdArgs = Environment.GetCommandLineArgs();
+            if (HasExitFlag(cmdArgs))
             {
-                var currentInstance = Microsoft.Windows.AppLifecycle.AppInstance.GetCurrent();
-                currentInstance.Activated += (sender, activatedArgs) =>
-                {
-                    _appDispatcherQueue?.TryEnqueue(() =>
-                    {
-                        ParseActivatedEventArgs(activatedArgs, out string? targetPath, out string? selectItem);
-                        OpenOrCreateWindow(targetPath, selectItem);
-                    });
-                };
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"[App] AppInstance.Activated setup error: {ex.Message}");
+                RequestFullExit();
+                return;
             }
 
-            string[] cmdArgs = Environment.GetCommandLineArgs();
-            ParseArguments(cmdArgs, out string? initialPath, out string? selectItemName);
-            OpenOrCreateWindow(initialPath, selectItemName);
+            if (HasBackgroundFlag(cmdArgs))
+            {
+                var window = new MainWindow(createInitialTab: false, startHidden: true);
+                RegisterWindow(window);
+                window.AppWindow.Hide();
+            }
+            else
+            {
+                ParseArguments(cmdArgs, out string? initialPath, out string? selectItemName);
+                OpenOrCreateWindow(initialPath, selectItemName);
+            }
+
+            // Single Instance: 外部プロセスからの起動通知（フォルダーダブルクリック、ショートカット、/select 等）を初回フレーム後に遅延登録
+            _appDispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                try
+                {
+                    var currentInstance = Microsoft.Windows.AppLifecycle.AppInstance.GetCurrent();
+                    currentInstance.Activated += (sender, activatedArgs) =>
+                    {
+                        _appDispatcherQueue?.TryEnqueue(() =>
+                        {
+                            ParseActivatedEventArgs(activatedArgs, out string? targetPath, out string? selectItem);
+                            OpenOrCreateWindow(targetPath, selectItem);
+                        });
+                    };
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[App] AppInstance.Activated setup error: {ex.Message}");
+                }
+            });
         }
 
         public static bool HasBackgroundFlag(string[]? args)
@@ -109,6 +150,22 @@ namespace FastExplorer
                 string clean = arg.Trim('"', '\'', ' ');
                 if (clean.Equals("--background", StringComparison.OrdinalIgnoreCase) ||
                     clean.Equals("-b", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public static bool HasExitFlag(string[]? args)
+        {
+            if (args == null) return false;
+            foreach (var arg in args)
+            {
+                if (string.IsNullOrWhiteSpace(arg)) continue;
+                string clean = arg.Trim('"', '\'', ' ');
+                if (clean.Equals("--exit", StringComparison.OrdinalIgnoreCase) ||
+                    clean.Equals("--quit", StringComparison.OrdinalIgnoreCase))
                 {
                     return true;
                 }
@@ -169,7 +226,10 @@ namespace FastExplorer
 
             // 1. 内部オプションフラグ
             if (clean.Equals("--background", StringComparison.OrdinalIgnoreCase) ||
-                clean.Equals("-b", StringComparison.OrdinalIgnoreCase))
+                clean.Equals("-b", StringComparison.OrdinalIgnoreCase) ||
+                clean.Equals("--profile-startup", StringComparison.OrdinalIgnoreCase) ||
+                clean.Equals("--exit", StringComparison.OrdinalIgnoreCase) ||
+                clean.Equals("--quit", StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
@@ -433,6 +493,12 @@ namespace FastExplorer
 
         public static void HandleRemoteActivation(string[] args)
         {
+            if (HasExitFlag(args))
+            {
+                _appDispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.High, RequestFullExit);
+                return;
+            }
+
             if (HasBackgroundFlag(args))
             {
                 return;
@@ -449,33 +515,14 @@ namespace FastExplorer
         {
             if (OpenWindows.Count > 0)
             {
-                var existing = OpenWindows.Last();
-                if (existing.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
-                {
-                    if (presenter.State == Microsoft.UI.Windowing.OverlappedPresenterState.Minimized)
-                    {
-                        presenter.Restore();
-                    }
-                }
-                existing.AppWindow.Show();
-                existing.Activate();
-                Win32Interop.ForceForegroundWindow(existing.WindowHandle);
-
-                if (!string.IsNullOrEmpty(initialPath))
-                {
-                    existing.CreateNewTab(initialPath, selectItemName);
-                }
-                else if (existing.TabCount == 0)
-                {
-                    // タブが0個で非表示待機していた場合はホームタブを1つ作成
-                    existing.CreateNewTab(ConfigService.Current.Startup.DefaultPath, null);
-                }
+                OpenWindows.Last().RestoreFromBackground(initialPath, selectItemName);
             }
             else
             {
                 var window = new MainWindow(initialPath: initialPath, selectItemName: selectItemName);
                 RegisterWindow(window);
                 window.Activate();
+                FastExplorer.Helpers.StartupProfiler.Mark("Window.Activate.Done");
                 Win32Interop.ForceForegroundWindow(window.WindowHandle);
             }
         }

@@ -14,13 +14,52 @@ namespace FastExplorer
     {
         #region View Mode Switching
 
-        private DataTemplate? GetTemplate(string key, string fallbackKey)
+        private static ResourceDictionary? _gridTemplatesDict;
+        private static ResourceDictionary? _gridScaledTemplatesDict;
+
+        private static void EnsureGridTemplatesLoaded()
+        {
+            if (_gridTemplatesDict != null) return;
+            _gridTemplatesDict = new Resources.FileItemGridTemplates();
+            Application.Current.Resources.MergedDictionaries.Add(_gridTemplatesDict);
+        }
+
+        private static void EnsureGridScaledTemplatesLoaded()
+        {
+            if (_gridScaledTemplatesDict != null) return;
+            _gridScaledTemplatesDict = new Resources.FileItemGridScaledTemplates();
+            Application.Current.Resources.MergedDictionaries.Add(_gridScaledTemplatesDict);
+        }
+
+        private DataTemplate? TryFindTemplate(string key)
         {
             if (RootGrid.Resources.TryGetValue(key, out var res) && res is DataTemplate dt) return dt;
+            if (_gridTemplatesDict != null && _gridTemplatesDict.TryGetValue(key, out res) && res is DataTemplate dtGrid) return dtGrid;
+            if (_gridScaledTemplatesDict != null && _gridScaledTemplatesDict.TryGetValue(key, out res) && res is DataTemplate dtScaled) return dtScaled;
             if (Application.Current.Resources.TryGetValue(key, out res) && res is DataTemplate dtApp) return dtApp;
-            if (RootGrid.Resources.TryGetValue(fallbackKey, out var fRes) && fRes is DataTemplate fDt) return fDt;
-            if (Application.Current.Resources.TryGetValue(fallbackKey, out fRes) && fRes is DataTemplate fDtApp) return fDtApp;
             return null;
+        }
+
+        private DataTemplate? GetTemplate(string key, string fallbackKey)
+        {
+            var found = TryFindTemplate(key);
+            if (found != null) return found;
+
+            if (_gridTemplatesDict == null)
+            {
+                EnsureGridTemplatesLoaded();
+                found = TryFindTemplate(key);
+                if (found != null) return found;
+            }
+
+            if (_gridScaledTemplatesDict == null)
+            {
+                EnsureGridScaledTemplatesLoaded();
+                found = TryFindTemplate(key);
+                if (found != null) return found;
+            }
+
+            return TryFindTemplate(fallbackKey);
         }
 
         private FolderViewMode? _appliedUiViewMode;
@@ -69,11 +108,11 @@ namespace FastExplorer
             if (shouldBeGrid)
             {
                 if (FileListView.ItemsSource != null) FileListView.ItemsSource = null;
-                if (!ReferenceEquals(FileGridView.ItemsSource, CurrentTab.Items)) FileGridView.ItemsSource = CurrentTab.Items;
+                if (!ReferenceEquals(FileGridView!.ItemsSource, CurrentTab.Items)) FileGridView.ItemsSource = CurrentTab.Items;
             }
             else
             {
-                if (FileGridView.ItemsSource != null) FileGridView.ItemsSource = null;
+                if (FileGridView != null && FileGridView.ItemsSource != null) FileGridView.ItemsSource = null;
                 if (!ReferenceEquals(FileListView.ItemsSource, CurrentTab.Items)) FileListView.ItemsSource = CurrentTab.Items;
             }
 
@@ -82,7 +121,7 @@ namespace FastExplorer
                 case FolderViewMode.Details:
                     if (FileListHeader != null && FileListHeader.Visibility != Visibility.Visible) FileListHeader.Visibility = Visibility.Visible;
                     if (FileListView.Visibility != Visibility.Visible) FileListView.Visibility = Visibility.Visible;
-                    if (FileGridView.Visibility != Visibility.Collapsed) FileGridView.Visibility = Visibility.Collapsed;
+                    if (FileGridView != null && FileGridView.Visibility != Visibility.Collapsed) FileGridView.Visibility = Visibility.Collapsed;
                     var detailsTemplate = GetTemplate("DetailsItemTemplate", "DetailsItemTemplate");
                     if (FileListView.ItemTemplate != detailsTemplate)
                     {
@@ -100,7 +139,7 @@ namespace FastExplorer
                 case FolderViewMode.Content:
                     if (FileListHeader != null && FileListHeader.Visibility != Visibility.Collapsed) FileListHeader.Visibility = Visibility.Collapsed;
                     if (FileListView.Visibility != Visibility.Visible) FileListView.Visibility = Visibility.Visible;
-                    if (FileGridView.Visibility != Visibility.Collapsed) FileGridView.Visibility = Visibility.Collapsed;
+                    if (FileGridView != null && FileGridView.Visibility != Visibility.Collapsed) FileGridView.Visibility = Visibility.Collapsed;
                     FileListView.ItemTemplate = scaleLevel switch
                     {
                         ViewScaleLevel.ExtraLarge => GetTemplate("ContentExtraLargeItemTemplate", "ContentLargeItemTemplate"),
@@ -113,7 +152,7 @@ namespace FastExplorer
                 case FolderViewMode.ExtraLargeIcons:
                     if (FileListHeader != null && FileListHeader.Visibility != Visibility.Collapsed) FileListHeader.Visibility = Visibility.Collapsed;
                     if (FileListView.Visibility != Visibility.Collapsed) FileListView.Visibility = Visibility.Collapsed;
-                    if (FileGridView.Visibility != Visibility.Visible) FileGridView.Visibility = Visibility.Visible;
+                    if (FileGridView!.Visibility != Visibility.Visible) FileGridView.Visibility = Visibility.Visible;
                     FileGridView.ItemTemplate = scaleLevel switch
                     {
                         ViewScaleLevel.ExtraLarge => GetTemplate("ExtraLargeIconsLargeItemTemplate", "ExtraLargeIconsItemTemplate"),
@@ -126,7 +165,7 @@ namespace FastExplorer
                 case FolderViewMode.LargeIcons:
                     if (FileListHeader != null && FileListHeader.Visibility != Visibility.Collapsed) FileListHeader.Visibility = Visibility.Collapsed;
                     if (FileListView.Visibility != Visibility.Collapsed) FileListView.Visibility = Visibility.Collapsed;
-                    if (FileGridView.Visibility != Visibility.Visible) FileGridView.Visibility = Visibility.Visible;
+                    if (FileGridView!.Visibility != Visibility.Visible) FileGridView.Visibility = Visibility.Visible;
                     FileGridView.ItemTemplate = scaleLevel switch
                     {
                         ViewScaleLevel.ExtraLarge => GetTemplate("LargeIconsLargeItemTemplate", "LargeIconsItemTemplate"),
@@ -139,7 +178,7 @@ namespace FastExplorer
                 case FolderViewMode.MediumIcons:
                     if (FileListHeader != null && FileListHeader.Visibility != Visibility.Collapsed) FileListHeader.Visibility = Visibility.Collapsed;
                     if (FileListView.Visibility != Visibility.Collapsed) FileListView.Visibility = Visibility.Collapsed;
-                    if (FileGridView.Visibility != Visibility.Visible) FileGridView.Visibility = Visibility.Visible;
+                    if (FileGridView!.Visibility != Visibility.Visible) FileGridView.Visibility = Visibility.Visible;
                     FileGridView.ItemTemplate = scaleLevel switch
                     {
                         ViewScaleLevel.ExtraLarge => GetTemplate("MediumIconsLargeItemTemplate", "MediumIconsItemTemplate"),
@@ -152,7 +191,7 @@ namespace FastExplorer
                 case FolderViewMode.SmallIcons:
                     if (FileListHeader != null && FileListHeader.Visibility != Visibility.Collapsed) FileListHeader.Visibility = Visibility.Collapsed;
                     if (FileListView.Visibility != Visibility.Collapsed) FileListView.Visibility = Visibility.Collapsed;
-                    if (FileGridView.Visibility != Visibility.Visible) FileGridView.Visibility = Visibility.Visible;
+                    if (FileGridView!.Visibility != Visibility.Visible) FileGridView.Visibility = Visibility.Visible;
                     FileGridView.ItemTemplate = scaleLevel switch
                     {
                         ViewScaleLevel.ExtraLarge => GetTemplate("SmallIconsLargeItemTemplate", "SmallIconsItemTemplate"),
@@ -165,7 +204,7 @@ namespace FastExplorer
                 case FolderViewMode.List:
                     if (FileListHeader != null && FileListHeader.Visibility != Visibility.Collapsed) FileListHeader.Visibility = Visibility.Collapsed;
                     if (FileListView.Visibility != Visibility.Collapsed) FileListView.Visibility = Visibility.Collapsed;
-                    if (FileGridView.Visibility != Visibility.Visible) FileGridView.Visibility = Visibility.Visible;
+                    if (FileGridView!.Visibility != Visibility.Visible) FileGridView.Visibility = Visibility.Visible;
                     FileGridView.ItemTemplate = scaleLevel switch
                     {
                         ViewScaleLevel.ExtraLarge => GetTemplate("ListExtraLargeItemTemplate", "ListLargeItemTemplate"),
@@ -178,7 +217,7 @@ namespace FastExplorer
                 case FolderViewMode.Tiles:
                     if (FileListHeader != null && FileListHeader.Visibility != Visibility.Collapsed) FileListHeader.Visibility = Visibility.Collapsed;
                     if (FileListView.Visibility != Visibility.Collapsed) FileListView.Visibility = Visibility.Collapsed;
-                    if (FileGridView.Visibility != Visibility.Visible) FileGridView.Visibility = Visibility.Visible;
+                    if (FileGridView!.Visibility != Visibility.Visible) FileGridView.Visibility = Visibility.Visible;
                     FileGridView.ItemTemplate = scaleLevel switch
                     {
                         ViewScaleLevel.ExtraLarge => GetTemplate("TilesExtraLargeItemTemplate", "TilesLargeItemTemplate"),
@@ -191,6 +230,7 @@ namespace FastExplorer
 
             if (CurrentTab?.CurrentPath.Equals("Home", StringComparison.OrdinalIgnoreCase) == true)
             {
+                EnsureHomeViewLoaded();
                 if (FileListHeader != null) FileListHeader.Visibility = Visibility.Collapsed;
                 FileListContainer.Visibility = Visibility.Collapsed;
                 if (HomeView != null) HomeView.Visibility = Visibility.Visible;

@@ -3,18 +3,21 @@ mod compress;
 mod extract;
 mod extract_single;
 mod fs_ops;
+mod hash;
 mod list;
+mod thumb;
+mod win_walk;
 
 use common::{
     write_out_string, FaProgressCallback, ProgressContext, FA_ERR_INVALID_ARG, FA_ERR_PANIC, FA_OK,
 };
-use fs_ops::{FaFolderSizeCallback, FaSearchBatchCallback};
+use fs_ops::{FaFolderSizeCallback, FaSearchBatchCallback, FaSearchBinaryBatchCallback};
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::panic::catch_unwind;
 use std::path::Path;
 use std::sync::atomic::AtomicI32;
 
-const ENGINE_VERSION: u32 = 3;
+const ENGINE_VERSION: u32 = 5;
 
 unsafe fn read_c_str(ptr: *const c_char) -> Result<String, i32> {
     if ptr.is_null() {
@@ -36,6 +39,79 @@ pub unsafe extern "C" fn fa_free_string(ptr: *mut c_char) {
     if !ptr.is_null() {
         let _ = CString::from_raw(ptr);
     }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fa_free_buffer(ptr: *mut u8, len: usize) {
+    if !ptr.is_null() && len > 0 {
+        let _ = Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, len));
+    }
+}
+
+fn clamp_utf8_len(s: &str, max_bytes: usize) -> usize {
+    if s.len() <= max_bytes {
+        return s.len();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    end
+}
+
+pub(crate) fn encode_archive_entries_bin(entries: &[common::ArchiveEntryDto]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(4 + entries.len() * 48);
+    out.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+    for e in entries {
+        out.push(if e.d { 1 } else { 0 });
+        out.extend_from_slice(&e.s.to_le_bytes());
+        out.extend_from_slice(&e.m.to_le_bytes());
+        let k_len = clamp_utf8_len(&e.k, u16::MAX as usize);
+        out.extend_from_slice(&(k_len as u16).to_le_bytes());
+        out.extend_from_slice(&e.k.as_bytes()[..k_len]);
+    }
+    out
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fa_list_entries_bin(
+    archive_path: *const c_char,
+    out_data: *mut *mut u8,
+    out_len: *mut usize,
+    out_error: *mut *mut c_char,
+) -> i32 {
+    let res = catch_unwind(|| {
+        if out_data.is_null() || out_len.is_null() {
+            return FA_ERR_INVALID_ARG;
+        }
+        *out_data = std::ptr::null_mut();
+        *out_len = 0;
+        if !out_error.is_null() {
+            *out_error = std::ptr::null_mut();
+        }
+
+        let path_str = match read_c_str(archive_path) {
+            Ok(s) => s,
+            Err(code) => return code,
+        };
+
+        match list::list_archive_entries(Path::new(&path_str)) {
+            Ok(entries) => {
+                let buf = encode_archive_entries_bin(&entries);
+                let len = buf.len();
+                let raw = Box::into_raw(buf.into_boxed_slice()) as *mut u8;
+                *out_data = raw;
+                *out_len = len;
+                FA_OK
+            }
+            Err(e) => {
+                write_out_string(out_error, &e);
+                common::FA_ERR_FORMAT
+            }
+        }
+    });
+
+    res.unwrap_or(FA_ERR_PANIC)
 }
 
 #[no_mangle]
@@ -316,7 +392,7 @@ pub unsafe extern "C" fn fa_calc_folder_size(
             }
         };
 
-        match fs_ops::calc_folder_size(&paths, progress_cb, user_data, cancel_flag) {
+        match fs_ops::calc_folder_size_with_partial(&paths, progress_cb, user_data, cancel_flag) {
             Ok((bytes, files, folders)) => {
                 if !out_total_bytes.is_null() {
                     *out_total_bytes = bytes;
@@ -329,7 +405,16 @@ pub unsafe extern "C" fn fa_calc_folder_size(
                 }
                 FA_OK
             }
-            Err((code, msg)) => {
+            Err((code, msg, partial_bytes, partial_files, partial_folders)) => {
+                if !out_total_bytes.is_null() {
+                    *out_total_bytes = partial_bytes;
+                }
+                if !out_total_files.is_null() {
+                    *out_total_files = partial_files;
+                }
+                if !out_total_folders.is_null() {
+                    *out_total_folders = partial_folders;
+                }
                 write_out_string(out_error, &msg);
                 code
             }
@@ -415,6 +500,154 @@ pub unsafe extern "C" fn fa_search_advanced(
 
         match fs_ops::search_advanced(&opts, cb, user_data, cancel_flag) {
             Ok(()) => FA_OK,
+            Err((code, msg)) => {
+                write_out_string(out_error, &msg);
+                code
+            }
+        }
+    });
+
+    res.unwrap_or(FA_ERR_PANIC)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fa_search_advanced_bin(
+    options_json: *const c_char,
+    batch_cb: Option<FaSearchBinaryBatchCallback>,
+    user_data: *mut c_void,
+    cancel_flag: *const AtomicI32,
+    out_error: *mut *mut c_char,
+) -> i32 {
+    let res = catch_unwind(|| {
+        if !out_error.is_null() {
+            *out_error = std::ptr::null_mut();
+        }
+        let Some(cb) = batch_cb else {
+            return FA_ERR_INVALID_ARG;
+        };
+        let json_str = match read_c_str(options_json) {
+            Ok(s) => s,
+            Err(c) => return c,
+        };
+        let opts: fs_ops::SearchOptionsDto = match serde_json::from_str(&json_str) {
+            Ok(o) => o,
+            Err(e) => {
+                write_out_string(out_error, &e.to_string());
+                return FA_ERR_INVALID_ARG;
+            }
+        };
+
+        match fs_ops::search_advanced_bin(&opts, cb, user_data, cancel_flag) {
+            Ok(()) => FA_OK,
+            Err((code, msg)) => {
+                write_out_string(out_error, &msg);
+                code
+            }
+        }
+    });
+
+    res.unwrap_or(FA_ERR_PANIC)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fa_decode_thumbnail(
+    file_path: *const c_char,
+    max_size: u32,
+    out_data: *mut *mut u8,
+    out_len: *mut usize,
+    out_width: *mut u32,
+    out_height: *mut u32,
+    out_orig_width: *mut u32,
+    out_orig_height: *mut u32,
+    out_error: *mut *mut c_char,
+) -> i32 {
+    let res = catch_unwind(|| {
+        if out_data.is_null() || out_len.is_null() {
+            return FA_ERR_INVALID_ARG;
+        }
+        *out_data = std::ptr::null_mut();
+        *out_len = 0;
+        if !out_width.is_null() {
+            *out_width = 0;
+        }
+        if !out_height.is_null() {
+            *out_height = 0;
+        }
+        if !out_orig_width.is_null() {
+            *out_orig_width = 0;
+        }
+        if !out_orig_height.is_null() {
+            *out_orig_height = 0;
+        }
+        if !out_error.is_null() {
+            *out_error = std::ptr::null_mut();
+        }
+
+        let path_str = match read_c_str(file_path) {
+            Ok(s) => s,
+            Err(c) => return c,
+        };
+
+        match thumb::decode_thumbnail_bgra8(Path::new(&path_str), max_size) {
+            Ok(decoded) => {
+                let len = decoded.pixels.len();
+                let raw = Box::into_raw(decoded.pixels.into_boxed_slice()) as *mut u8;
+                *out_data = raw;
+                *out_len = len;
+                if !out_width.is_null() {
+                    *out_width = decoded.width;
+                }
+                if !out_height.is_null() {
+                    *out_height = decoded.height;
+                }
+                if !out_orig_width.is_null() {
+                    *out_orig_width = decoded.orig_width;
+                }
+                if !out_orig_height.is_null() {
+                    *out_orig_height = decoded.orig_height;
+                }
+                FA_OK
+            }
+            Err(e) => {
+                write_out_string(out_error, &e);
+                common::FA_ERR_FORMAT
+            }
+        }
+    });
+
+    res.unwrap_or(FA_ERR_PANIC)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn fa_hash_file(
+    file_path: *const c_char,
+    cancel_flag: *const AtomicI32,
+    out_sha256_hex: *mut *mut c_char,
+    out_md5_hex: *mut *mut c_char,
+    out_error: *mut *mut c_char,
+) -> i32 {
+    let res = catch_unwind(|| {
+        if !out_sha256_hex.is_null() {
+            *out_sha256_hex = std::ptr::null_mut();
+        }
+        if !out_md5_hex.is_null() {
+            *out_md5_hex = std::ptr::null_mut();
+        }
+        if !out_error.is_null() {
+            *out_error = std::ptr::null_mut();
+        }
+
+        let path_str = match read_c_str(file_path) {
+            Ok(s) => s,
+            Err(c) => return c,
+        };
+
+        match hash::hash_file_parallel(Path::new(&path_str), cancel_flag) {
+            Ok((sha, md5)) => {
+                write_out_string(out_sha256_hex, &sha);
+                write_out_string(out_md5_hex, &md5);
+                FA_OK
+            }
             Err((code, msg)) => {
                 write_out_string(out_error, &msg);
                 code
@@ -618,6 +851,169 @@ mod tests {
         let cancel_zip = root.join("cancelled.zip");
         let res = compress::compress_zip(&input_paths, &cancel_zip, 2, &cancel_ctx);
         assert!(matches!(res, Err((common::FA_ERR_CANCELLED, _))));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn binary_encoding_roundtrip_and_partial_cancel() {
+        // 1. Archive entries binary encoding
+        let entries = vec![
+            common::ArchiveEntryDto {
+                k: "dir/file.txt".to_string(),
+                s: 12345,
+                d: false,
+                m: 1_700_000_000,
+            },
+            common::ArchiveEntryDto {
+                k: "dir".to_string(),
+                s: 0,
+                d: true,
+                m: 0,
+            },
+        ];
+        let bin = encode_archive_entries_bin(&entries);
+        assert_eq!(u32::from_le_bytes(bin[0..4].try_into().unwrap()), 2);
+        assert_eq!(bin[4], 0); // is_dir = false
+        assert_eq!(u64::from_le_bytes(bin[5..13].try_into().unwrap()), 12345);
+        assert_eq!(i64::from_le_bytes(bin[13..21].try_into().unwrap()), 1_700_000_000);
+        let k_len = u16::from_le_bytes(bin[21..23].try_into().unwrap()) as usize;
+        assert_eq!(&bin[23..23 + k_len], b"dir/file.txt");
+
+        // 2. Search hits binary encoding + fa_search_advanced_bin
+        let root = make_temp_dir("bin_search");
+        fs::create_dir_all(root.join("sub")).unwrap();
+        fs::write(root.join("sub").join("日本語.txt"), "hello rust simd").unwrap();
+
+        extern "C" fn collect_bin(ptr: *const u8, len: usize, ud: *mut c_void) -> i32 {
+            let slice = unsafe { std::slice::from_raw_parts(ptr, len) };
+            let out = unsafe { &mut *(ud as *mut Vec<u8>) };
+            out.extend_from_slice(slice);
+            0
+        }
+
+        let opts = fs_ops::SearchOptionsDto {
+            roots: vec![root.to_string_lossy().to_string()],
+            query: "simd".to_string(),
+            show_hidden: true,
+            include_subfolders: true,
+            skip_root_direct: false,
+            case_sensitive: false,
+            search_content: true,
+            max_content_bytes: 1024 * 1024,
+            kind_filter: None,
+            date_filter: None,
+            size_filter: None,
+        };
+        let mut collected = Vec::new();
+        fs_ops::search_advanced_bin(
+            &opts,
+            collect_bin,
+            (&mut collected as *mut Vec<u8>) as *mut c_void,
+            std::ptr::null(),
+        )
+        .expect("binary search");
+
+        assert!(collected.len() > 4);
+        assert_eq!(u32::from_le_bytes(collected[0..4].try_into().unwrap()), 1);
+        let n_len = u16::from_le_bytes(collected[25..27].try_into().unwrap()) as usize;
+        let name = std::str::from_utf8(&collected[27..27 + n_len]).unwrap();
+        assert_eq!(name, "日本語.txt");
+
+        // 3. Cancellation returns FA_ERR_CANCELLED with partial counts
+        let cancel = AtomicI32::new(1);
+        let res = fs_ops::calc_folder_size_with_partial(
+            &[root.to_string_lossy().to_string()],
+            None,
+            std::ptr::null_mut(),
+            &cancel,
+        );
+        assert!(matches!(res, Err((common::FA_ERR_CANCELLED, _, _, _, _))));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn hash_vectors_parallel_and_cancel() {
+        fn md5_hex(input: &[u8]) -> String {
+            let mut h = hash::Md5Hasher::new();
+            h.update(input);
+            hash::to_lower_hex(&h.finalize())
+        }
+
+        // RFC 1321 MD5 test vectors
+        assert_eq!(md5_hex(b""), "d41d8cd98f00b204e9800998ecf8427e");
+        assert_eq!(md5_hex(b"abc"), "900150983cd24fb0d6963f7d28e17f72");
+        assert_eq!(
+            md5_hex(b"message digest"),
+            "f96b697d7cb7938d525a2f31aaf161d0"
+        );
+        assert_eq!(
+            md5_hex(b"abcdefghijklmnopqrstuvwxyz"),
+            "c3fcd3d76192e4007dfb496cca67e13b"
+        );
+
+        let root = make_temp_dir("hash_test");
+        let abc_path = root.join("abc.txt");
+        fs::write(&abc_path, b"abc").unwrap();
+        let (sha_abc, md5_abc) = hash::hash_file_parallel(&abc_path, std::ptr::null()).unwrap();
+        assert_eq!(
+            sha_abc,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(md5_abc, "900150983cd24fb0d6963f7d28e17f72");
+
+        // > 128 KB payload to exercise rayon::join parallel hashing
+        let big_data: Vec<u8> = (0..200_000).map(|i| (i % 251) as u8).collect();
+        let big_path = root.join("big.bin");
+        fs::write(&big_path, &big_data).unwrap();
+        let (sha_big, md5_big) = hash::hash_file_parallel(&big_path, std::ptr::null()).unwrap();
+        assert_eq!(sha_big.len(), 64);
+        assert_eq!(md5_big, md5_hex(&big_data));
+
+        // Cancellation
+        let cancel = AtomicI32::new(1);
+        let cancel_res = hash::hash_file_parallel(&big_path, &cancel);
+        assert!(matches!(cancel_res, Err((common::FA_ERR_CANCELLED, _))));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn thumbnail_decode_bgra8_and_premultiply() {
+        let root = make_temp_dir("thumb_test");
+        let png_path = root.join("sample.png");
+
+        // 200x100 RGBA image: top half opaque red (255,0,0,255), bottom half semi-transparent blue (0,0,255,128)
+        let mut img = image::RgbaImage::new(200, 100);
+        for y in 0..100 {
+            for x in 0..200 {
+                let px = if y < 50 {
+                    image::Rgba([255, 0, 0, 255])
+                } else {
+                    image::Rgba([0, 0, 255, 128])
+                };
+                img.put_pixel(x, y, px);
+            }
+        }
+        img.save(&png_path).unwrap();
+
+        let decoded = thumb::decode_thumbnail_bgra8(&png_path, 64).expect("decode thumb");
+        assert_eq!(decoded.orig_width, 200);
+        assert_eq!(decoded.orig_height, 100);
+        assert_eq!(decoded.width, 64);
+        assert_eq!(decoded.height, 32);
+        assert_eq!(decoded.pixels.len(), 64 * 32 * 4);
+
+        // Top-left pixel should be opaque red in BGRA8: (B=0, G=0, R=255, A=255)
+        assert_eq!(&decoded.pixels[0..4], &[0, 0, 255, 255]);
+
+        // Bottom-left pixel should be premultiplied blue in BGRA8: B ~ 128, G=0, R=0, A=128
+        let bot_idx = (31 * 64) * 4;
+        assert!(decoded.pixels[bot_idx] >= 125 && decoded.pixels[bot_idx] <= 130);
+        assert_eq!(decoded.pixels[bot_idx + 1], 0);
+        assert_eq!(decoded.pixels[bot_idx + 2], 0);
+        assert_eq!(decoded.pixels[bot_idx + 3], 128);
 
         let _ = fs::remove_dir_all(&root);
     }

@@ -11,6 +11,7 @@ static LAST_REG_CHECK_TICK: AtomicU64 = AtomicU64::new(0);
 static CACHED_REPLACE_EXPLORER: AtomicBool = AtomicBool::new(true);
 static CACHED_DISABLE_CAPSLOCK: AtomicBool = AtomicBool::new(true);
 static CACHED_DISABLE_COPILOT: AtomicBool = AtomicBool::new(true);
+static CACHED_RESIDENT_PREWARM: AtomicBool = AtomicBool::new(true);
 
 fn read_dword(root: HKEY, subkey: PCWSTR, value_name: PCWSTR) -> Option<u32> {
     unsafe {
@@ -62,9 +63,14 @@ pub fn refresh_registry_flags_if_needed() {
         .map(|v| v != 0)
         .unwrap_or(true);
 
+    let resident_prewarm = read_dword(HKEY_CURRENT_USER, hkcu_key, w!("ResidentOnBoot"))
+        .map(|v| v != 0)
+        .unwrap_or(true);
+
     CACHED_REPLACE_EXPLORER.store(replace, Ordering::Relaxed);
     CACHED_DISABLE_CAPSLOCK.store(disable_caps, Ordering::Relaxed);
     CACHED_DISABLE_COPILOT.store(disable_copilot, Ordering::Relaxed);
+    CACHED_RESIDENT_PREWARM.store(resident_prewarm, Ordering::Relaxed);
 }
 
 #[inline]
@@ -83,6 +89,12 @@ pub fn is_capslock_blocking_enabled() -> bool {
 pub fn is_copilot_blocking_enabled() -> bool {
     refresh_registry_flags_if_needed();
     CACHED_DISABLE_COPILOT.load(Ordering::Relaxed)
+}
+
+#[inline]
+pub fn is_resident_prewarm_enabled() -> bool {
+    refresh_registry_flags_if_needed();
+    CACHED_RESIDENT_PREWARM.load(Ordering::Relaxed)
 }
 
 /// Remove 'E' / 'e' from Explorer's DisabledHotkeys so Win+E isn't blocked by Explorer itself.

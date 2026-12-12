@@ -168,8 +168,8 @@ namespace FastExplorer.Core
             int Clone(out IEnumAssocHandlers ppenum);
         }
 
-        [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = false)]
-        public static extern int SHAssocEnumHandlers(
+        [LibraryImport("shell32.dll", SetLastError = false, StringMarshalling = StringMarshalling.Utf16)]
+        public static partial int SHAssocEnumHandlers(
             string pszExtra,
             ASSOC_FILTER afFilter,
             out nint ppenumHandler);
@@ -225,9 +225,9 @@ namespace FastExplorer.Core
             uint uFlags,
             ref SHSTOCKICONINFO psii);
 
-        [DllImport("user32.dll", SetLastError = true)]
+        [LibraryImport("user32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool DestroyIcon(nint hIcon);
+        public static partial bool DestroyIcon(nint hIcon);
 
         [StructLayout(LayoutKind.Sequential)]
         public struct ICONINFO
@@ -255,8 +255,8 @@ namespace FastExplorer.Core
             public nint bmBits;
         }
 
-        [DllImport("gdi32.dll", SetLastError = true)]
-        public static extern int GetObject(nint hgdiobj, int cbBuffer, out BITMAP lpvObject);
+        [LibraryImport("gdi32.dll", EntryPoint = "GetObjectW", SetLastError = true)]
+        public static partial int GetObject(nint hgdiobj, int cbBuffer, out BITMAP lpvObject);
 
         [StructLayout(LayoutKind.Sequential)]
         public struct BITMAPINFOHEADER
@@ -289,32 +289,32 @@ namespace FastExplorer.Core
         [DllImport("gdi32.dll", SetLastError = true)]
         public static extern int GetDIBits(nint hdc, nint hbmp, uint uStartScan, uint cScanLines, [Out] byte[] lpvBits, ref BITMAPINFO lpbi, uint uUsage);
 
-        [DllImport("user32.dll", SetLastError = true)]
-        public static extern nint GetDC(nint hWnd);
+        [LibraryImport("user32.dll", SetLastError = true)]
+        public static partial nint GetDC(nint hWnd);
 
-        [DllImport("user32.dll", SetLastError = true)]
-        public static extern int ReleaseDC(nint hWnd, nint hDC);
+        [LibraryImport("user32.dll", SetLastError = true)]
+        public static partial int ReleaseDC(nint hWnd, nint hDC);
 
-        [DllImport("gdi32.dll", SetLastError = true)]
-        public static extern nint CreateCompatibleDC(nint hdc);
+        [LibraryImport("gdi32.dll", SetLastError = true)]
+        public static partial nint CreateCompatibleDC(nint hdc);
 
-        [DllImport("gdi32.dll", SetLastError = true)]
+        [LibraryImport("gdi32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool DeleteDC(nint hdc);
+        public static partial bool DeleteDC(nint hdc);
 
         [DllImport("gdi32.dll", SetLastError = true)]
         public static extern nint CreateDIBSection(nint hdc, ref BITMAPINFO pbmi, uint usage, out nint ppvBits, nint hSection, uint offset);
 
-        [DllImport("gdi32.dll", SetLastError = true)]
-        public static extern nint SelectObject(nint hdc, nint hgdiobj);
+        [LibraryImport("gdi32.dll", SetLastError = true)]
+        public static partial nint SelectObject(nint hdc, nint hgdiobj);
 
-        [DllImport("user32.dll", SetLastError = true)]
+        [LibraryImport("user32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool DrawIconEx(nint hdc, int xLeft, int yTop, nint hIcon, int cxWidth, int cyWidth, uint istepIfAniCur, nint hbrFlickerFreeDraw, uint diFlags);
+        public static partial bool DrawIconEx(nint hdc, int xLeft, int yTop, nint hIcon, int cxWidth, int cyWidth, uint istepIfAniCur, nint hbrFlickerFreeDraw, uint diFlags);
 
-        [DllImport("gdi32.dll", SetLastError = true)]
+        [LibraryImport("gdi32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool DeleteObject(nint hObject);
+        public static partial bool DeleteObject(nint hObject);
 
         #endregion
 
@@ -408,12 +408,12 @@ namespace FastExplorer.Core
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool SHGetPathFromIDListW(nint pidl, [Out] System.Text.StringBuilder pszPath);
 
-        [DllImport("shell32.dll", SetLastError = true)]
-        public static extern int SHBindToObject(
+        [LibraryImport("shell32.dll", SetLastError = true)]
+        public static partial int SHBindToObject(
             nint psf,
             nint pidl,
             nint pbc,
-            [In] in Guid riid,
+            in Guid riid,
             out nint ppv);
 
         [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]

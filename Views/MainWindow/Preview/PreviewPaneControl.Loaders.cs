@@ -23,16 +23,41 @@ namespace FastExplorer.Views.MainWindow.Preview
 
                 uint width = 0;
                 uint height = 0;
+                byte[]? rustRented = null;
+                int rustByteLen = 0;
+                int rustW = 0;
+                int rustH = 0;
                 SoftwareBitmap? decodedBitmap = null;
 
                 try
                 {
-                    // バックグラウンドで OS ネイティブ WIC を用いた確実・高速なデコード
+                    // バックグラウンドで Rust ネイティブ SIMD デコード (未対応形式は OS ネイティブ WIC) を実行
                     await Task.Run(async () =>
                     {
                         try
                         {
                             if (!File.Exists(filePath)) return;
+
+                            if (NativeArchiveInterop.TryDecodeThumbnailBgra8(
+                                    filePath,
+                                    600,
+                                    out byte[]? rented,
+                                    out int byteLen,
+                                    out int w,
+                                    out int h,
+                                    out uint origW,
+                                    out uint origH) &&
+                                rented != null)
+                            {
+                                rustRented = rented;
+                                rustByteLen = byteLen;
+                                rustW = w;
+                                rustH = h;
+                                width = origW;
+                                height = origH;
+                                return;
+                            }
+
                             using var stream = File.Open(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                             using var randomStream = stream.AsRandomAccessStream();
                             var decoder = await BitmapDecoder.CreateAsync(randomStream);
@@ -68,6 +93,22 @@ namespace FastExplorer.Views.MainWindow.Preview
 
                     if (ct.IsCancellationRequested) return;
 
+                    if (rustRented != null)
+                    {
+                        var source = IconThumbnailService.CreateWriteableBitmapFromPremultipliedBgra8(rustRented, rustByteLen, rustW, rustH);
+                        if (source != null && !ct.IsCancellationRequested)
+                        {
+                            PreviewImage.Source = source;
+                            PreviewImage.Visibility = Visibility.Visible;
+                            if (width > 0 && height > 0)
+                            {
+                                PreviewResolutionRow.Visibility = Visibility.Visible;
+                                PreviewItemResolutionText.Text = $"{width} × {height} ピクセル";
+                            }
+                            return;
+                        }
+                    }
+
                     if (decodedBitmap != null)
                     {
                         var source = IconThumbnailService.CreateWriteableBitmapFromSoftwareBitmap(decodedBitmap);
@@ -86,6 +127,10 @@ namespace FastExplorer.Views.MainWindow.Preview
                 }
                 finally
                 {
+                    if (rustRented != null)
+                    {
+                        System.Buffers.ArrayPool<byte>.Shared.Return(rustRented);
+                    }
                     decodedBitmap?.Dispose();
                 }
 
@@ -339,9 +384,48 @@ namespace FastExplorer.Views.MainWindow.Preview
                 if ((di.Attributes & FileAttributes.Hidden) != 0) attrs.Add("隠しファイル");
                 PreviewItemAttributesText.Text = attrs.Count > 0 ? string.Join(", ", attrs) : "通常";
 
-                // バックグラウンドでフォルダサイズとアイテム数を非同期計算
+                // バックグラウンドでフォルダサイズとアイテム数を非同期計算 (Rust ネイティブ並列集計を優先)
                 var (bytes, fileCount, dirCount, timedOut) = await Task.Run(() =>
                 {
+                    if (NativeArchiveInterop.IsAvailable)
+                    {
+                        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                        timeoutCts.CancelAfter(3000);
+                        long lastBytes = 0;
+                        long lastFiles = 0;
+                        long lastFolders = 0;
+
+                        if (NativeArchiveInterop.CalcFolderSize(
+                                new[] { folderPath },
+                                (b, f, d) =>
+                                {
+                                    Interlocked.Exchange(ref lastBytes, b);
+                                    Interlocked.Exchange(ref lastFiles, f);
+                                    Interlocked.Exchange(ref lastFolders, d);
+                                    if (!ct.IsCancellationRequested)
+                                    {
+                                        DispatcherQueue.TryEnqueue(() =>
+                                        {
+                                            if (!ct.IsCancellationRequested)
+                                            {
+                                                PreviewItemSizeText.Text = $"計算中... {FileItem.FormatFileSize(b)} ({f} ファイル, {Math.Max(0, d - 1)} フォルダー)";
+                                            }
+                                        });
+                                    }
+                                },
+                                timeoutCts.Token,
+                                out long outBytes,
+                                out long outFiles,
+                                out long outFolders))
+                        {
+                            bool isTimedOutNative = !ct.IsCancellationRequested && timeoutCts.IsCancellationRequested;
+                            long finalBytes = Math.Max(outBytes, Interlocked.Read(ref lastBytes));
+                            long finalFiles = Math.Max(outFiles, Interlocked.Read(ref lastFiles));
+                            long finalFolders = Math.Max(0, Math.Max(outFolders, Interlocked.Read(ref lastFolders)) - 1);
+                            return (finalBytes, (int)Math.Min(int.MaxValue, finalFiles), (int)Math.Min(int.MaxValue, finalFolders), isTimedOutNative);
+                        }
+                    }
+
                     long totalBytes = 0;
                     int fCount = 0;
                     int dCount = 0;

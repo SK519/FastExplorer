@@ -16,6 +16,7 @@ namespace FastExplorer
 
         private bool _addressBarEventsInitialized;
         private bool _isSearchBoxFocused;
+        private Views.MainWindow.Navigation.SearchFilterBarControl? SearchFilterBar;
 
         public void InitializeAddressBarEvents()
         {
@@ -84,39 +85,50 @@ namespace FastExplorer
             AddressBar.BreadcrumbArrowClicked += ShowBreadcrumbSubfoldersFlyout;
             AddressBar.BreadcrumbDragOver += Breadcrumb_DragOver;
             AddressBar.BreadcrumbDrop += Breadcrumb_Drop;
+        }
 
-            if (SearchFilterBar != null)
+        private bool _searchFilterBarEventsInitialized;
+
+        private void EnsureSearchFilterBarLoaded()
+        {
+            if (SearchFilterBar == null)
             {
-                SearchFilterBar.IncludeSubfoldersChanged += v => { if (CurrentTab != null) CurrentTab.SearchIncludeSubfolders = v; };
-                SearchFilterBar.KindFilterChanged += v => { if (CurrentTab != null) CurrentTab.SearchKindFilter = v; };
-                SearchFilterBar.DateFilterChanged += v => { if (CurrentTab != null) CurrentTab.SearchDateFilter = v; };
-                SearchFilterBar.SizeFilterChanged += v => { if (CurrentTab != null) CurrentTab.SearchSizeFilter = v; };
-                SearchFilterBar.SearchContentChanged += v => { if (CurrentTab != null) CurrentTab.SearchContentEnabled = v; };
-                SearchFilterBar.CaseSensitiveChanged += v => { if (CurrentTab != null) CurrentTab.SearchCaseSensitive = v; };
-                SearchFilterBar.ShowHiddenChanged += v =>
-                {
-                    if (ConfigService.Current.Ui.ShowHiddenFiles != v)
-                    {
-                        ConfigService.Current.Ui.ShowHiddenFiles = v;
-                        ConfigService.Save();
-                        CurrentTab?.Refresh();
-                    }
-                };
-                SearchFilterBar.InteractionChanged += () =>
-                {
-                    if (CurrentTab != null) SyncSearchUiForTab(CurrentTab);
-                };
-                SearchFilterBar.StopSearchRequested += () => CurrentTab?.StopSearch();
-                SearchFilterBar.CloseSearchRequested += () =>
-                {
-                    _isSearchBoxFocused = false;
-                    SearchFilterBar?.ResetInteractionState();
-                    AddressBar?.SetSearchFilterText(string.Empty);
-                    CurrentTab?.ClearSearch();
-                    if (CurrentTab != null) SyncSearchUiForTab(CurrentTab);
-                    ActiveListControl?.Focus(FocusState.Programmatic);
-                };
+                SearchFilterBar = new Views.MainWindow.Navigation.SearchFilterBarControl { Visibility = Visibility.Collapsed };
+                Grid.SetRow(SearchFilterBar, 1);
+                CenterContentGrid.Children.Add(SearchFilterBar);
             }
+            if (_searchFilterBarEventsInitialized) return;
+            _searchFilterBarEventsInitialized = true;
+
+            SearchFilterBar.IncludeSubfoldersChanged += v => { if (CurrentTab != null) CurrentTab.SearchIncludeSubfolders = v; };
+            SearchFilterBar.KindFilterChanged += v => { if (CurrentTab != null) CurrentTab.SearchKindFilter = v; };
+            SearchFilterBar.DateFilterChanged += v => { if (CurrentTab != null) CurrentTab.SearchDateFilter = v; };
+            SearchFilterBar.SizeFilterChanged += v => { if (CurrentTab != null) CurrentTab.SearchSizeFilter = v; };
+            SearchFilterBar.SearchContentChanged += v => { if (CurrentTab != null) CurrentTab.SearchContentEnabled = v; };
+            SearchFilterBar.CaseSensitiveChanged += v => { if (CurrentTab != null) CurrentTab.SearchCaseSensitive = v; };
+            SearchFilterBar.ShowHiddenChanged += v =>
+            {
+                if (ConfigService.Current.Ui.ShowHiddenFiles != v)
+                {
+                    ConfigService.Current.Ui.ShowHiddenFiles = v;
+                    ConfigService.Save();
+                    CurrentTab?.Refresh();
+                }
+            };
+            SearchFilterBar.InteractionChanged += () =>
+            {
+                if (CurrentTab != null) SyncSearchUiForTab(CurrentTab);
+            };
+            SearchFilterBar.StopSearchRequested += () => CurrentTab?.StopSearch();
+            SearchFilterBar.CloseSearchRequested += () =>
+            {
+                _isSearchBoxFocused = false;
+                SearchFilterBar?.ResetInteractionState();
+                AddressBar?.SetSearchFilterText(string.Empty);
+                CurrentTab?.ClearSearch();
+                if (CurrentTab != null) SyncSearchUiForTab(CurrentTab);
+                ActiveListControl?.Focus(FocusState.Programmatic);
+            };
         }
 
         private void ShowBreadcrumbSubfoldersFlyout(Button btn, BreadcrumbItem item)

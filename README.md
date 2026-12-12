@@ -70,15 +70,15 @@ dotnet run --project FastExplorer.csproj
 ### 2. Watcher の個別ビルド
 
 ```powershell
-# C++ MSVC で FastExplorerWatcher.exe をコンパイル
-./build_watcher.ps1
+# Rust (windows-rs) で FastExplorerWatcher.exe をコンパイル
+./Build/build_watcher.ps1
 ```
 
 ### 3. 完全インストーラーの作成
 
 ```powershell
-# .NET 発行 + C++ Watcher ビルド + Inno Setup パッケージングを一括実行
-./build_installer.ps1 -Arch x64
+# .NET 発行 + Rust Watcher/Archive ビルド + Inno Setup パッケージングを一括実行
+./Build/build_installer.ps1 -Arch x64
 ```
 生成されたインストーラーは `dist\FastExplorer_Setup_v<Version>.exe` および `dist\FastExplorer_Setup.exe` に出力されます。
 

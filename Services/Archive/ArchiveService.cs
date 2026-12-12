@@ -12,10 +12,13 @@ namespace FastExplorer.Services
 {
     public static partial class ArchiveService
     {
-        private static readonly HashSet<string> SupportedArchiveExtensions = new(StringComparer.OrdinalIgnoreCase)
-        {
-            ".zip", ".7z", ".rar", ".tar", ".gz", ".tgz", ".bz2", ".tbz2", ".xz", ".txz", ".zst"
-        };
+        private static readonly System.Collections.Frozen.FrozenSet<string> SupportedArchiveExtensions =
+            System.Collections.Frozen.FrozenSet.ToFrozenSet(
+                (string[])[".zip", ".7z", ".rar", ".tar", ".gz", ".tgz", ".bz2", ".tbz2", ".xz", ".txz", ".zst"],
+                StringComparer.OrdinalIgnoreCase);
+
+        private static readonly System.Collections.Frozen.FrozenSet<string>.AlternateLookup<ReadOnlySpan<char>> SupportedArchiveExtensionsLookup =
+            SupportedArchiveExtensions.GetAlternateLookup<ReadOnlySpan<char>>();
 
         private const int BufferSize = 128 * 1024; // 128 KB buffer for managed fallback
 
@@ -25,8 +28,8 @@ namespace FastExplorer.Services
         public static bool IsSupportedArchive(string? path)
         {
             if (string.IsNullOrWhiteSpace(path)) return false;
-            string ext = Path.GetExtension(path);
-            return SupportedArchiveExtensions.Contains(ext);
+            ReadOnlySpan<char> ext = Path.GetExtension(path.AsSpan());
+            return !ext.IsEmpty && SupportedArchiveExtensionsLookup.Contains(ext);
         }
 
         /// <summary>

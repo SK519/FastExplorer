@@ -38,7 +38,7 @@ namespace FastExplorer
                 IconSource = IconThumbnailService.GetIconSourceForNavigationPath(path)
             };
 
-            AttachTab(tabViewItem, tab);
+            AttachTab(tabViewItem, tab, bindUi: false);
             tab.NavigateTo(path);
         }
 
@@ -59,7 +59,7 @@ namespace FastExplorer
             }
         }
 
-        public void AttachTab(TabViewItem tabViewItem, NavigationTabItem? navTab = null, int insertIndex = -1)
+        public void AttachTab(TabViewItem tabViewItem, NavigationTabItem? navTab = null, int insertIndex = -1, bool bindUi = true)
         {
             if (navTab == null && tabViewItem.DataContext is NavigationTabItem dataTab)
             {
@@ -117,8 +117,29 @@ namespace FastExplorer
             }
 
             SyncTabsOrder();
-            MainTabView.SelectedItem = tabViewItem;
-            BindCurrentTabToUi();
+            if (!bindUi)
+            {
+                _suppressSelectionChangedBind = true;
+                try
+                {
+                    MainTabView.SelectedItem = tabViewItem;
+                }
+                finally
+                {
+                    _suppressSelectionChangedBind = false;
+                }
+                if (navTab != null)
+                {
+                    _lastActiveTab = navTab;
+                    ExplorerContentGrid.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
+                    SettingsTabHostGrid.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
+                }
+            }
+            else
+            {
+                MainTabView.SelectedItem = tabViewItem;
+                BindCurrentTabToUi();
+            }
         }
 
         private void SyncTabsOrder()
@@ -273,10 +294,14 @@ namespace FastExplorer
         {
             AddressBar?.SetSearchScopePlaceholder(tab.SearchScopeDisplayName);
             AddressBar?.SetSearchInProgress(tab.IsSearchingSubfolders);
+            bool showBar = tab.IsSearchMode || _isSearchBoxFocused || (SearchFilterBar?.IsInteracting == true);
+            if (showBar)
+            {
+                EnsureSearchFilterBarLoaded();
+            }
             if (SearchFilterBar != null)
             {
                 SearchFilterBar.SyncFromTab(tab);
-                bool showBar = tab.IsSearchMode || _isSearchBoxFocused || SearchFilterBar.IsInteracting;
                 SearchFilterBar.Visibility = showBar
                     ? Microsoft.UI.Xaml.Visibility.Visible
                     : Microsoft.UI.Xaml.Visibility.Collapsed;
@@ -321,7 +346,7 @@ namespace FastExplorer
 
             if (MainTabView.TabItems.Count == 0)
             {
-                this.Close();
+                RequestWindowClose();
                 return;
             }
 
@@ -401,7 +426,7 @@ namespace FastExplorer
 
             if (MainTabView.TabItems.Count <= 1)
             {
-                this.Close();
+                RequestWindowClose();
                 return;
             }
 
@@ -421,8 +446,11 @@ namespace FastExplorer
             }
         }
 
+        private bool _suppressSelectionChangedBind;
+
         private void MainTabView_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            if (_suppressSelectionChangedBind) return;
             BindCurrentTabToUi();
         }
 
@@ -505,8 +533,16 @@ namespace FastExplorer
             UpdateActionToolbarButtons();
         }
 
-        private void AttachTabContextMenu(TabViewItem tabViewItem)
+        private MenuFlyout? _sharedTabContextMenu;
+        private MenuFlyoutItem? _tabMenuCloseOthers;
+        private MenuFlyoutItem? _tabMenuCloseRight;
+        private MenuFlyoutItem? _tabMenuReopenClosed;
+        private TabViewItem? _contextMenuTargetTab;
+
+        private void EnsureSharedTabContextMenu()
         {
+            if (_sharedTabContextMenu != null) return;
+
             var menu = new MenuFlyout();
 
             var menuNewTab = new MenuFlyoutItem { Text = "新しいタブ (Ctrl+T)", Icon = new FontIcon { Glyph = "\uE710" } };
@@ -515,25 +551,31 @@ namespace FastExplorer
             var menuDuplicate = new MenuFlyoutItem { Text = "タブを複製", Icon = new FontIcon { Glyph = "\uE8C8" } };
             menuDuplicate.Click += (s, e) =>
             {
-                if (tabViewItem.DataContext is NavigationTabItem navTab)
+                if (_contextMenuTargetTab?.DataContext is NavigationTabItem navTab)
                 {
                     CreateNewTab(navTab.CurrentPath);
                 }
             };
 
-            var menuCloseOthers = new MenuFlyoutItem { Text = "他のタブを閉じる", Icon = new FontIcon { Glyph = "\uE74D" } };
-            menuCloseOthers.Click += (s, e) => CloseOtherTabs(tabViewItem);
+            _tabMenuCloseOthers = new MenuFlyoutItem { Text = "他のタブを閉じる", Icon = new FontIcon { Glyph = "\uE74D" } };
+            _tabMenuCloseOthers.Click += (s, e) =>
+            {
+                if (_contextMenuTargetTab != null) CloseOtherTabs(_contextMenuTargetTab);
+            };
 
-            var menuCloseRight = new MenuFlyoutItem { Text = "右側のタブを閉じる", Icon = new FontIcon { Glyph = "\uE74D" } };
-            menuCloseRight.Click += (s, e) => CloseTabsToTheRight(tabViewItem);
+            _tabMenuCloseRight = new MenuFlyoutItem { Text = "右側のタブを閉じる", Icon = new FontIcon { Glyph = "\uE74D" } };
+            _tabMenuCloseRight.Click += (s, e) =>
+            {
+                if (_contextMenuTargetTab != null) CloseTabsToTheRight(_contextMenuTargetTab);
+            };
 
-            var menuReopenClosed = new MenuFlyoutItem { Text = "閉じたタブを再度開く (Ctrl+Shift+T)", Icon = new FontIcon { Glyph = "\uE777" } };
-            menuReopenClosed.Click += (s, e) => RestoreRecentlyClosedTab();
+            _tabMenuReopenClosed = new MenuFlyoutItem { Text = "閉じたタブを再度開く (Ctrl+Shift+T)", Icon = new FontIcon { Glyph = "\uE777" } };
+            _tabMenuReopenClosed.Click += (s, e) => RestoreRecentlyClosedTab();
 
             var menuCopyPath = new MenuFlyoutItem { Text = "パスのコピー", Icon = new FontIcon { Glyph = "\uE8C8" } };
             menuCopyPath.Click += (s, e) =>
             {
-                if (tabViewItem.DataContext is NavigationTabItem navTab && !string.IsNullOrEmpty(navTab.CurrentPath))
+                if (_contextMenuTargetTab?.DataContext is NavigationTabItem navTab && !string.IsNullOrEmpty(navTab.CurrentPath))
                 {
                     var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
                     package.SetText(navTab.CurrentPath);
@@ -542,14 +584,17 @@ namespace FastExplorer
             };
 
             var menuClose = new MenuFlyoutItem { Text = "タブを閉じる (Ctrl+W)", Icon = new FontIcon { Glyph = "\uE711" } };
-            menuClose.Click += (s, e) => CloseTab(tabViewItem);
+            menuClose.Click += (s, e) =>
+            {
+                if (_contextMenuTargetTab != null) CloseTab(_contextMenuTargetTab);
+            };
 
             menu.Items.Add(menuNewTab);
             menu.Items.Add(menuDuplicate);
             menu.Items.Add(new MenuFlyoutSeparator());
-            menu.Items.Add(menuCloseOthers);
-            menu.Items.Add(menuCloseRight);
-            menu.Items.Add(menuReopenClosed);
+            menu.Items.Add(_tabMenuCloseOthers);
+            menu.Items.Add(_tabMenuCloseRight);
+            menu.Items.Add(_tabMenuReopenClosed);
             menu.Items.Add(new MenuFlyoutSeparator());
             menu.Items.Add(menuCopyPath);
             menu.Items.Add(new MenuFlyoutSeparator());
@@ -557,13 +602,32 @@ namespace FastExplorer
 
             menu.Opening += (s, e) =>
             {
-                int idx = MainTabView.TabItems.IndexOf(tabViewItem);
-                menuCloseOthers.IsEnabled = MainTabView.TabItems.Count > 1;
-                menuCloseRight.IsEnabled = idx >= 0 && idx < MainTabView.TabItems.Count - 1;
-                menuReopenClosed.IsEnabled = _recentlyClosedTabs.Count > 0;
+                int idx = _contextMenuTargetTab != null ? MainTabView.TabItems.IndexOf(_contextMenuTargetTab) : -1;
+                if (_tabMenuCloseOthers != null) _tabMenuCloseOthers.IsEnabled = MainTabView.TabItems.Count > 1;
+                if (_tabMenuCloseRight != null) _tabMenuCloseRight.IsEnabled = idx >= 0 && idx < MainTabView.TabItems.Count - 1;
+                if (_tabMenuReopenClosed != null) _tabMenuReopenClosed.IsEnabled = _recentlyClosedTabs.Count > 0;
             };
 
-            tabViewItem.ContextFlyout = menu;
+            _sharedTabContextMenu = menu;
+        }
+
+        private void AttachTabContextMenu(TabViewItem tabViewItem)
+        {
+            tabViewItem.ContextRequested += (s, e) =>
+            {
+                if (s is not TabViewItem tvi) return;
+                EnsureSharedTabContextMenu();
+                _contextMenuTargetTab = tvi;
+                e.Handled = true;
+                if (e.TryGetPosition(tvi, out var pt))
+                {
+                    _sharedTabContextMenu!.ShowAt(tvi, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = pt });
+                }
+                else
+                {
+                    _sharedTabContextMenu!.ShowAt(tvi);
+                }
+            };
         }
 
         private void CloseOtherTabs(TabViewItem keepTab)

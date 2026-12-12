@@ -761,7 +761,11 @@ namespace FastExplorer
             {
                 return true;
             }
-            if (Directory.Exists(_currentPath) && (_searchIncludeSubfolders || _searchContentEnabled))
+            if ((_searchIncludeSubfolders || _searchContentEnabled) &&
+                !RecycleBinService.IsRecycleBinPath(_currentPath) &&
+                !_currentPath.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) &&
+                !_currentPath.StartsWith("::", StringComparison.Ordinal) &&
+                !_currentPath.Equals("Network", StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }

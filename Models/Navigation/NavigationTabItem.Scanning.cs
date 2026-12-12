@@ -262,11 +262,11 @@ namespace FastExplorer
             return targetList;
         }
 
-        public void SortItemList(List<FileItem> targetList)
-        {
-            var sortCol = CurrentSortColumn;
-            bool asc = IsSortAscending;
+        public void SortItemList(List<FileItem> targetList) =>
+            SortItemList(targetList, CurrentSortColumn, IsSortAscending);
 
+        public static void SortItemList(List<FileItem> targetList, SortColumn sortCol, bool asc)
+        {
             targetList.Sort((a, b) =>
             {
                 // 1. フォルダーを常にファイルより前に配置 (Filter-first)
@@ -406,6 +406,46 @@ namespace FastExplorer
         }
 
         private int _loadGeneration;
+        private static int _firstTabCommittedLogged;
+        private static readonly object _startupPrefetchLock = new();
+        private static string? _startupPrefetchPath;
+        private static System.Threading.Tasks.Task<List<FileItem>>? _startupPrefetchTask;
+
+        public static void PrefetchPathOnStartup(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return;
+            lock (_startupPrefetchLock)
+            {
+                if (_startupPrefetchTask != null) return;
+                _startupPrefetchPath = path;
+                _startupPrefetchTask = System.Threading.Tasks.Task.Run(() => ScanPath(path));
+            }
+        }
+
+        private static List<FileItem>? TryConsumePrefetchedPath(string path)
+        {
+            System.Threading.Tasks.Task<List<FileItem>>? task = null;
+            lock (_startupPrefetchLock)
+            {
+                if (_startupPrefetchTask != null &&
+                    string.Equals(_startupPrefetchPath, path, StringComparison.OrdinalIgnoreCase))
+                {
+                    task = _startupPrefetchTask;
+                    _startupPrefetchTask = null;
+                    _startupPrefetchPath = null;
+                }
+            }
+
+            if (task == null) return null;
+            try
+            {
+                return task.GetAwaiter().GetResult();
+            }
+            catch
+            {
+                return null;
+            }
+        }
 
         private void LoadBaseItemsInBackground(string targetPath)
         {
@@ -452,26 +492,58 @@ namespace FastExplorer
             {
                 _allItems.TrimExcess();
             }
-            Items.Clear();
-            Items.TrimExcess();
 
             string targetPath = CurrentPath;
             string? selectTargetName = PendingSelectedItemName;
             PendingSelectedItemName = null;
+
+            SortColumn capturedSortCol = CurrentSortColumn;
+            bool capturedSortAsc = IsSortAscending;
+            FolderViewMode capturedViewMode = _viewMode;
+            ViewScaleLevel capturedScale = _viewScale;
+            int capturedCustomSize = _customSize;
+
+            if (targetPath.Equals("Home", StringComparison.OrdinalIgnoreCase))
+            {
+                Items.Clear();
+                Items.TrimExcess();
+            }
+            else if (Items.Count > 0)
+            {
+                // 高速なローカルSSD遷移での一瞬の白画面チラつきを防止し、120ms超の遅いパスの場合のみクリア
+                var dq = DispatcherQueue;
+                if (dq != null)
+                {
+                    _ = System.Threading.Tasks.Task.Delay(120).ContinueWith(_ =>
+                    {
+                        if (currentGen == System.Threading.Volatile.Read(ref _loadGeneration) && IsLoading)
+                        {
+                            dq.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
+                            {
+                                if (currentGen == System.Threading.Volatile.Read(ref _loadGeneration) && IsLoading)
+                                {
+                                    Items.Clear();
+                                    Items.TrimExcess();
+                                }
+                            });
+                        }
+                    }, System.Threading.Tasks.TaskScheduler.Default);
+                }
+            }
 
             System.Threading.Tasks.Task.Run(() =>
             {
                 var scanned = new List<FileItem>(256);
                 try
                 {
-                    scanned = ScanPath(targetPath);
+                    scanned = TryConsumePrefetchedPath(targetPath) ?? ScanPath(targetPath);
                 }
                 catch
                 {
                     // ignored
                 }
 
-                if (currentGen != _loadGeneration) return;
+                if (currentGen != System.Threading.Volatile.Read(ref _loadGeneration)) return;
 
                 // ユーザーによる個別保存設定がない場合、フォルダー内のコンテンツ構成から最適な表示モードを自動検出 (ThisPC/PC は除外)
                 string normPath = FastExplorer.Helpers.PathHelper.NormalizeFolderPath(targetPath);
@@ -483,22 +555,38 @@ namespace FastExplorer
                     detectedMode = FastExplorer.Helpers.FolderTypeHelper.DetectViewModeFromContent(scanned);
                 }
 
-                // アイコンの事前設定
-                FolderViewMode activeMode = detectedMode ?? _viewMode;
+                FolderViewMode activeMode = detectedMode ?? capturedViewMode;
+                int activeSize = (detectedMode == FolderViewMode.LargeIcons) ? 80 : capturedCustomSize;
                 bool allowThumb = IconThumbnailService.IsImageOrientedMode(activeMode);
+                bool isGrid = activeMode is FolderViewMode.SmallIcons or FolderViewMode.MediumIcons or FolderViewMode.LargeIcons or FolderViewMode.ExtraLargeIcons;
+
+                // アイコン・サイズ・合計バイト数をバックグラウンドスレッドで一括準備 (UIスレッド負荷を最小化)
+                long totalBytes = 0;
                 foreach (var item in scanned)
                 {
                     item.IsCut = FileOperationService.IsPathCut(item.FullPath);
                     item.AllowThumbnail = allowThumb;
                     IconThumbnailService.Instance.ApplyImmediateDefaultIcon(item);
+                    ApplySizeToItem(item, activeSize, isGrid, activeMode);
+                    item.ApplyDetailsScale(capturedScale);
+                    if (!item.IsDirectory)
+                    {
+                        totalBytes += item.SizeInBytes;
+                    }
                 }
+
+                // 自然順ソートをバックグラウンドスレッドで完結
+                SortItemList(scanned, capturedSortCol, capturedSortAsc);
+
+                if (currentGen != System.Threading.Volatile.Read(ref _loadGeneration)) return;
 
                 DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
                 {
-                    if (currentGen != _loadGeneration) return;
+                    if (currentGen != System.Threading.Volatile.Read(ref _loadGeneration)) return;
 
                     _allItems.Clear();
                     _allItems.AddRange(scanned);
+                    _allItemsTotalBytes = totalBytes;
 
                     if (detectedMode.HasValue)
                     {
@@ -509,15 +597,39 @@ namespace FastExplorer
                         }
                     }
 
-                    RecalculateTotalBytes();
-                    ApplyFilter();
+                    bool canFastCommit = !IsSearchMode &&
+                                         CurrentSortColumn == capturedSortCol &&
+                                         IsSortAscending == capturedSortAsc &&
+                                         ViewMode == activeMode &&
+                                         _viewScale == capturedScale &&
+                                         _customSize == activeSize;
+
+                    if (canFastCommit)
+                    {
+                        Items.ReplaceAll(scanned);
+                        UpdateStatusText();
+                        UpdateBreadcrumbs(_currentPath);
+                        UpdateNavigationState();
+                        SearchStateChanged?.Invoke(this);
+                    }
+                    else
+                    {
+                        ApplyFilter();
+                    }
+
                     IsLoading = false;
 
+                    if (System.Threading.Interlocked.Exchange(ref _firstTabCommittedLogged, 1) == 0)
+                    {
+                        FastExplorer.Helpers.StartupProfiler.Mark("FirstTab.ItemsCommitted");
+                        FastExplorer.Helpers.StartupProfiler.FlushToLog();
+                    }
+
                     // 可視範囲は ContainerContentChanging でオンデマンド読み込みするため、初期プリフェッチは先頭48件のみに制限
-                    int prefetchLimit = Math.Min(_allItems.Count, 48);
+                    int prefetchLimit = Math.Min(Items.Count, 48);
                     for (int i = 0; i < prefetchLimit; i++)
                     {
-                        IconThumbnailService.Instance.Enqueue(_allItems[i]);
+                        IconThumbnailService.Instance.Enqueue(Items[i]);
                     }
 
                     if (!string.IsNullOrEmpty(selectTargetName))

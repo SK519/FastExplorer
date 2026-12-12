@@ -20,6 +20,22 @@ namespace FastExplorer
     {
         #region File Transfer Dialog Integration
 
+        private Views.Dialogs.FileTransferDialog? TransferDialogControl;
+
+        private Views.Dialogs.FileTransferDialog EnsureTransferOverlayLoaded()
+        {
+            if (TransferDialogControl == null)
+            {
+                TransferDialogControl = new Views.Dialogs.FileTransferDialog
+                {
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                FileTransferOverlayGrid.Children.Add(TransferDialogControl);
+            }
+            return TransferDialogControl;
+        }
+
         public async Task<bool> PerformFileTransferWithDialogAsync(IEnumerable<string> sourcePaths, string destinationDirectory, bool isMove)
         {
             var pathList = sourcePaths.Where(p => File.Exists(p) || Directory.Exists(p)).ToList();
@@ -31,15 +47,16 @@ namespace FastExplorer
                 return await FileOperationService.ExecuteCopyOrMoveAsync(pathList, destinationDirectory, isMove);
             }
 
+            var dialog = EnsureTransferOverlayLoaded();
             var controller = new FileTransferController();
-            TransferDialogControl.Controller = controller;
-            TransferDialogControl.ResetState(isMove ? "アイテムを移動中" : "アイテムをコピー中");
+            dialog.Controller = controller;
+            dialog.ResetState(isMove ? "アイテムを移動中" : "アイテムをコピー中");
 
             FileTransferOverlayGrid.Visibility = Visibility.Visible;
 
             var progress = new Progress<FileTransferProgress>(p =>
             {
-                TransferDialogControl.UpdateProgress(p);
+                dialog.UpdateProgress(p);
             });
 
             bool success = false;
@@ -69,15 +86,16 @@ namespace FastExplorer
                 return await FileOperationService.PasteFilesAsync(destinationDirectory);
             }
 
+            var dialog = EnsureTransferOverlayLoaded();
             var controller = new FileTransferController();
-            TransferDialogControl.Controller = controller;
-            TransferDialogControl.ResetState("アイテムを貼り付け中");
+            dialog.Controller = controller;
+            dialog.ResetState("アイテムを貼り付け中");
 
             FileTransferOverlayGrid.Visibility = Visibility.Visible;
 
             var progress = new Progress<FileTransferProgress>(p =>
             {
-                TransferDialogControl.UpdateProgress(p);
+                dialog.UpdateProgress(p);
             });
 
             bool success = false;
@@ -110,15 +128,16 @@ namespace FastExplorer
                 ArchiveFormat.TarGz => "TAR.GZに圧縮中",
                 _ => "圧縮中"
             };
+            var dialog = EnsureTransferOverlayLoaded();
             var controller = new FileTransferController();
-            TransferDialogControl.Controller = controller;
-            TransferDialogControl.ResetState(dialogTitle, allowPause: false);
+            dialog.Controller = controller;
+            dialog.ResetState(dialogTitle, allowPause: false);
 
             FileTransferOverlayGrid.Visibility = Visibility.Visible;
 
             var progress = new Progress<FileTransferProgress>(p =>
             {
-                TransferDialogControl.UpdateProgress(p);
+                dialog.UpdateProgress(p);
             });
 
             string? resultPath = null;
@@ -150,15 +169,16 @@ namespace FastExplorer
         {
             if (!File.Exists(archivePath) || !Directory.Exists(destinationDirectory)) return false;
 
+            var dialog = EnsureTransferOverlayLoaded();
             var controller = new FileTransferController();
-            TransferDialogControl.Controller = controller;
-            TransferDialogControl.ResetState("アーカイブを展開中", allowPause: false);
+            dialog.Controller = controller;
+            dialog.ResetState("アーカイブを展開中", allowPause: false);
 
             FileTransferOverlayGrid.Visibility = Visibility.Visible;
 
             var progress = new Progress<FileTransferProgress>(p =>
             {
-                TransferDialogControl.UpdateProgress(p);
+                dialog.UpdateProgress(p);
             });
 
             bool success = false;

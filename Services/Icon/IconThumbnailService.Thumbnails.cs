@@ -57,7 +57,21 @@ namespace FastExplorer.Services
         }
 
         // 4K 等の高解像度画像デコード時のメモリスパイクを抑える同時デコード制限
-        private static readonly System.Threading.SemaphoreSlim _directDecodeSemaphore = new(2, 2);
+        private static readonly System.Threading.SemaphoreSlim _directDecodeSemaphore = new(4, 4);
+
+        private static bool IsRustThumbSupportedExtension(string path)
+        {
+            ReadOnlySpan<char> ext = Path.GetExtension(path.AsSpan());
+            return ext.Equals(".jpg", StringComparison.OrdinalIgnoreCase) ||
+                   ext.Equals(".jpeg", StringComparison.OrdinalIgnoreCase) ||
+                   ext.Equals(".png", StringComparison.OrdinalIgnoreCase) ||
+                   ext.Equals(".bmp", StringComparison.OrdinalIgnoreCase) ||
+                   ext.Equals(".gif", StringComparison.OrdinalIgnoreCase) ||
+                   ext.Equals(".webp", StringComparison.OrdinalIgnoreCase) ||
+                   ext.Equals(".ico", StringComparison.OrdinalIgnoreCase) ||
+                   ext.Equals(".tif", StringComparison.OrdinalIgnoreCase) ||
+                   ext.Equals(".tiff", StringComparison.OrdinalIgnoreCase);
+        }
 
         public static SoftwareBitmap? ExtractDirectImageThumbnail(string fullPath, uint targetSize = 96)
         {
@@ -82,6 +96,33 @@ namespace FastExplorer.Services
                 _directDecodeSemaphore.Wait();
                 try
                 {
+                    if (IsRustThumbSupportedExtension(fullPath) &&
+                        NativeArchiveInterop.TryDecodeThumbnailBgra8(
+                            fullPath,
+                            targetSize,
+                            out byte[]? rented,
+                            out int byteLen,
+                            out int w,
+                            out int h,
+                            out _,
+                            out _) &&
+                        rented != null)
+                    {
+                        try
+                        {
+                            return SoftwareBitmap.CreateCopyFromBuffer(
+                                rented.AsBuffer(0, byteLen),
+                                BitmapPixelFormat.Bgra8,
+                                w,
+                                h,
+                                BitmapAlphaMode.Premultiplied);
+                        }
+                        finally
+                        {
+                            ArrayPool<byte>.Shared.Return(rented);
+                        }
+                    }
+
                     using var stream = File.Open(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                     using var randomStream = stream.AsRandomAccessStream();
                     var decoder = BitmapDecoder.CreateAsync(randomStream).AsTask().GetAwaiter().GetResult();

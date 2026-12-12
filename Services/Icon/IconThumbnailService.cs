@@ -31,6 +31,20 @@ namespace FastExplorer.Services
         private readonly SemaphoreSlim _inFlightSemaphore = new(16, 16);
         private int _queueGeneration = 0;
 
+        private readonly record struct PendingIconUpdate(
+            FileItem Item,
+            SoftwareBitmap? Bitmap,
+            Microsoft.UI.Xaml.Media.ImageSource? ReadySource,
+            string CacheKey,
+            bool DisposeAfterUpload,
+            bool ReleaseSemaphore,
+            int Generation);
+
+        private readonly ConcurrentQueue<PendingIconUpdate> _pendingUiUpdates = new();
+        private int _uiFlushScheduled;
+        private const int MaxBitmapUploadsPerFlush = 12;
+        private const int MaxTotalUpdatesPerFlush = 32;
+
         private readonly BlockingCollection<(FileItem Item, int Generation)> _workQueue = new();
         private readonly ConcurrentDictionary<string, byte> _queuedPaths = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<Thread> _workerThreads = [];
@@ -571,9 +585,27 @@ namespace FastExplorer.Services
 
         public void ClearQueue()
         {
-            Interlocked.Increment(ref _queueGeneration);
+            int newGen = Interlocked.Increment(ref _queueGeneration);
             while (_workQueue.TryTake(out _)) { }
             _queuedPaths.Clear();
+
+            // 未反映の古い世代のビットマップとセマフォを即時解放し、次フォルダーの抽出をブロックしない
+            while (_pendingUiUpdates.TryDequeue(out var upd))
+            {
+                if (upd.Generation == newGen)
+                {
+                    EnqueuePendingUiUpdate(upd);
+                    break;
+                }
+                if (upd.DisposeAfterUpload && upd.Bitmap != null && !IsSharedBitmap(upd.Bitmap))
+                {
+                    try { upd.Bitmap.Dispose(); } catch { }
+                }
+                if (upd.ReleaseSemaphore)
+                {
+                    try { _inFlightSemaphore.Release(); } catch { }
+                }
+            }
         }
 
         public static bool IsImageOrientedMode(FolderViewMode mode)

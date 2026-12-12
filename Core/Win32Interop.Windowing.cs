@@ -7,34 +7,34 @@ namespace FastExplorer.Core
     {
         #region Window Management & DWM
 
-        [DllImport("user32.dll")]
+        [LibraryImport("user32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool SetForegroundWindow(nint hWnd);
+        public static partial bool SetForegroundWindow(nint hWnd);
 
-        [DllImport("user32.dll")]
-        public static extern nint GetForegroundWindow();
+        [LibraryImport("user32.dll")]
+        public static partial nint GetForegroundWindow();
 
-        [DllImport("kernel32.dll")]
-        public static extern uint GetCurrentThreadId();
+        [LibraryImport("kernel32.dll")]
+        public static partial uint GetCurrentThreadId();
 
-        [DllImport("user32.dll")]
+        [LibraryImport("user32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, [MarshalAs(UnmanagedType.Bool)] bool fAttach);
+        public static partial bool AttachThreadInput(uint idAttach, uint idAttachTo, [MarshalAs(UnmanagedType.Bool)] bool fAttach);
 
-        [DllImport("user32.dll")]
+        [LibraryImport("user32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool BringWindowToTop(nint hWnd);
+        public static partial bool BringWindowToTop(nint hWnd);
 
-        [DllImport("user32.dll")]
+        [LibraryImport("user32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool ShowWindow(nint hWnd, int nCmdShow);
+        public static partial bool ShowWindow(nint hWnd, int nCmdShow);
 
-        [DllImport("user32.dll")]
+        [LibraryImport("user32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool IsIconic(nint hWnd);
+        public static partial bool IsIconic(nint hWnd);
 
-        [DllImport("user32.dll")]
-        public static extern nint SetFocus(nint hWnd);
+        [LibraryImport("user32.dll")]
+        public static partial nint SetFocus(nint hWnd);
 
         public const int SW_RESTORE = 9;
         public const int SW_SHOW = 5;
@@ -87,8 +87,8 @@ namespace FastExplorer.Core
             catch { }
         }
 
-        [DllImport("dwmapi.dll", PreserveSig = true)]
-        public static extern int DwmSetWindowAttribute(nint hwnd, int attr, ref int attrValue, int attrSize);
+        [LibraryImport("dwmapi.dll")]
+        public static partial int DwmSetWindowAttribute(nint hwnd, int attr, ref int attrValue, int attrSize);
 
         public const int DWMWA_TRANSITION_ONOFF = 3;
         public const int DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1 = 19;
@@ -134,41 +134,41 @@ namespace FastExplorer.Core
         public const uint IMAGE_ICON = 1;
         public const uint LR_LOADFROMFILE = 0x0010;
 
-        [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-        public static extern nint LoadImageW(nint hInst, string name, uint type, int cx, int cy, uint fuLoad);
+        [LibraryImport("user32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+        public static partial nint LoadImageW(nint hInst, string name, uint type, int cx, int cy, uint fuLoad);
 
-        [DllImport("user32.dll", SetLastError = true)]
-        public static extern int GetWindowLongW(nint hWnd, int nIndex);
+        [LibraryImport("user32.dll", SetLastError = true)]
+        public static partial int GetWindowLongW(nint hWnd, int nIndex);
 
-        [DllImport("user32.dll", SetLastError = true)]
-        public static extern int SetWindowLongW(nint hWnd, int nIndex, int dwNewLong);
+        [LibraryImport("user32.dll", SetLastError = true)]
+        public static partial int SetWindowLongW(nint hWnd, int nIndex, int dwNewLong);
 
-        [DllImport("kernel32.dll")]
+        [LibraryImport("kernel32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool SetProcessWorkingSetSize(nint hProcess, nint dwMinimumWorkingSetSize, nint dwMaximumWorkingSetSize);
+        public static partial bool SetProcessWorkingSetSize(nint hProcess, nint dwMinimumWorkingSetSize, nint dwMaximumWorkingSetSize);
 
-        [DllImport("user32.dll", SetLastError = true)]
+        [LibraryImport("user32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool SetWindowPos(nint hWnd, nint hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+        public static partial bool SetWindowPos(nint hWnd, nint hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
-        [DllImport("user32.dll")]
-        public static extern uint GetDpiForWindow(nint hwnd);
+        [LibraryImport("user32.dll")]
+        public static partial uint GetDpiForWindow(nint hwnd);
 
-        [DllImport("user32.dll")]
+        [LibraryImport("user32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool ReleaseCapture();
+        public static partial bool ReleaseCapture();
 
-        [DllImport("user32.dll")]
-        public static extern nint SendMessage(nint hWnd, uint msg, nuint wParam, nint lParam);
+        [LibraryImport("user32.dll", EntryPoint = "SendMessageW")]
+        public static partial nint SendMessage(nint hWnd, uint msg, nuint wParam, nint lParam);
 
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-        public static extern nint FindWindowW(string? lpClassName, string? lpWindowName);
+        [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)]
+        public static partial nint FindWindowW(string? lpClassName, string? lpWindowName);
 
-        [DllImport("user32.dll")]
-        public static extern nint LoadCursorW(nint hInstance, nint lpCursorName);
+        [LibraryImport("user32.dll")]
+        public static partial nint LoadCursorW(nint hInstance, nint lpCursorName);
 
-        [DllImport("user32.dll")]
-        public static extern nint SetCursor(nint hCursor);
+        [LibraryImport("user32.dll")]
+        public static partial nint SetCursor(nint hCursor);
 
         public const int IDC_ARROW = 32512;
         public const int IDC_SIZEWE = 32644;

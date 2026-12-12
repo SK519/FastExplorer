@@ -14,6 +14,7 @@
     xmlns:controls="using:FastExplorer.Controls"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    xmlns:root="using:FastExplorer"
     mc:Ignorable="d"
     Title="FastExplorer">
 
@@ -101,27 +102,27 @@
                 </MenuFlyout>
 
                 <!-- サイドバーアイテム用 DataTemplate -->
-                <DataTemplate x:Key="SidebarItemTemplate">
+                <DataTemplate x:Key="SidebarItemTemplate" x:DataType="root:FileItem">
                     <Grid HorizontalAlignment="Stretch" Padding="0">
-                        <Grid Height="8" Visibility="{Binding SeparatorVisibility}" IsHitTestVisible="False" HorizontalAlignment="Stretch" VerticalAlignment="Center">
+                        <Grid Height="8" Visibility="{x:Bind SeparatorVisibility, Mode=OneWay}" IsHitTestVisible="False" HorizontalAlignment="Stretch" VerticalAlignment="Center">
                             <Rectangle Height="1" Fill="{ThemeResource CardStrokeColorDefaultBrush}" Margin="8,0" HorizontalAlignment="Stretch" VerticalAlignment="Center"/>
                         </Grid>
-                        <Grid Visibility="{Binding ItemContentVisibility}" HorizontalAlignment="Stretch" ColumnSpacing="6" MinHeight="32" Padding="6,2" Margin="0,1" Background="Transparent" DoubleTapped="SidebarItem_DoubleTapped">
+                        <Grid Visibility="{x:Bind ItemContentVisibility, Mode=OneWay}" HorizontalAlignment="Stretch" ColumnSpacing="6" MinHeight="32" Padding="6,2" Margin="0,1" Background="Transparent" DoubleTapped="SidebarItem_DoubleTapped">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <Button Grid.Column="0" Width="16" Height="24" Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="3" VerticalAlignment="Center" Visibility="{Binding ExpandIconVisibility}" Click="SidebarChevron_Click" ToolTipService.ToolTip="展開/折りたたみ">
-                                <FontIcon Glyph="{Binding ExpandIconGlyph}" FontSize="9" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            <Button Grid.Column="0" Width="16" Height="24" Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="3" VerticalAlignment="Center" Visibility="{x:Bind ExpandIconVisibility, Mode=OneWay}" Click="SidebarChevron_Click" ToolTipService.ToolTip="展開/折りたたみ">
+                                <FontIcon Glyph="{x:Bind ExpandIconGlyph, Mode=OneWay}" FontSize="9" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Button>
-                            <Grid Grid.Column="1" Width="20" Height="20" VerticalAlignment="Center" Margin="{Binding IndentMargin}">
-                                <TextBlock Text="{Binding EmojiIcon}" FontFamily="Segoe UI Emoji, Segoe UI Symbol" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{Binding EmojiIconVisibility}"/>
-                                <Image Source="{Binding Icon}" Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{Binding ImageIconVisibility}"/>
+                            <Grid Grid.Column="1" Width="20" Height="20" VerticalAlignment="Center" Margin="{x:Bind IndentMargin, Mode=OneWay}">
+                                <TextBlock Text="{x:Bind EmojiIcon, Mode=OneWay}" FontFamily="Segoe UI Emoji, Segoe UI Symbol" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{x:Bind EmojiIconVisibility, Mode=OneWay}"/>
+                                <Image Source="{x:Bind Icon, Mode=OneWay}" Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{x:Bind ImageIconVisibility, Mode=OneWay}"/>
                             </Grid>
-                            <TextBlock Grid.Column="2" Text="{Binding Name}" VerticalAlignment="Center" FontSize="12.5" TextTrimming="CharacterEllipsis"/>
-                            <FontIcon Grid.Column="3" Glyph="&#xE718;" FontSize="10" Foreground="{ThemeResource TextFillColorTertiaryBrush}" VerticalAlignment="Center" Visibility="{Binding PinIconVisibility}" Margin="0,0,2,0"/>
+                            <TextBlock Grid.Column="2" Text="{x:Bind Name, Mode=OneWay}" VerticalAlignment="Center" FontSize="12.5" TextTrimming="CharacterEllipsis"/>
+                            <FontIcon Grid.Column="3" Glyph="&#xE718;" FontSize="10" Foreground="{ThemeResource TextFillColorTertiaryBrush}" VerticalAlignment="Center" Visibility="{x:Bind PinIconVisibility, Mode=OneWay}" Margin="0,0,2,0"/>
                         </Grid>
                     </Grid>
                 </DataTemplate>
@@ -261,7 +262,7 @@
 
                 <!-- サイドバー -->
                 <Grid x:Name="SidebarContainerGrid" Grid.Column="0" Background="Transparent" Tapped="SidebarContainer_Tapped">
-                    <ListView x:Name="SidebarList" ItemsSource="{Binding SidebarItems}" SelectionMode="None" IsItemClickEnabled="True" ItemClick="SidebarList_ItemClick" Tapped="SidebarList_Tapped" ContextRequested="SidebarList_ContextRequested" Padding="4,4" ItemTemplate="{StaticResource SidebarItemTemplate}"
+                    <ListView x:Name="SidebarList" ItemsSource="{x:Bind SidebarItems}" SelectionMode="None" IsItemClickEnabled="True" ItemClick="SidebarList_ItemClick" Tapped="SidebarList_Tapped" ContextRequested="SidebarList_ContextRequested" Padding="4,4" ItemTemplate="{StaticResource SidebarItemTemplate}"
                               AllowDrop="True" DragOver="SidebarList_DragOver" Drop="SidebarList_Drop" DragLeave="SidebarList_DragLeave">
                         <ListView.ItemContainerStyle>
                             <Style TargetType="ListViewItem">
@@ -280,7 +281,7 @@
                 </controls:SplitterHandle>
 
                 <!-- 中央コンテンツ (ツールバー + 検索フィルターバー + 列ヘッダー + 一覧/ホーム) -->
-                <Grid Grid.Column="2">
+                <Grid x:Name="CenterContentGrid" Grid.Column="2">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
@@ -291,14 +292,11 @@
                     <!-- アクションツールバー -->
                     <toolbar:ActionToolbarControl x:Name="ActionToolbar" Grid.Row="0"/>
 
-                    <!-- 検索フィルターバー (検索モード中・検索フォーカス時のみ表示) -->
-                    <nav:SearchFilterBarControl x:Name="SearchFilterBar" Grid.Row="1" Visibility="Collapsed"/>
-
                     <!-- リストヘッダー -->
                     <header:FileListHeaderControl x:Name="FileListHeader" Grid.Row="2"/>
 
                     <!-- ファイル一覧 & ホーム画面 -->
-                    <Grid Grid.Row="3">
+                    <Grid x:Name="MainContentHostGrid" Grid.Row="3">
                         <!-- 通常フォルダー一覧 (ListView / GridView / Marquee) -->
                         <Grid x:Name="FileListContainer" PointerWheelChanged="FileListContainer_PointerWheelChanged">
                             <ListView x:Name="FileListView" SelectionMode="Extended" IsMultiSelectCheckBoxEnabled="False" ItemTemplate="{StaticResource DetailsItemTemplate}" DoubleTapped="FileListView_DoubleTapped" RightTapped="FileListView_RightTapped" KeyDown="FileListView_KeyDown" SelectionChanged="FileListView_SelectionChanged" ContextRequested="FileListView_ContextRequested" ContainerContentChanging="FileList_ContainerContentChanging" Padding="4,2"
@@ -319,7 +317,7 @@
                                 </ListView.ItemContainerStyle>
                                 <ListView.ItemContainerTransitions><TransitionCollection/></ListView.ItemContainerTransitions>
                             </ListView>
-                            <GridView x:Name="FileGridView" Visibility="Collapsed" SelectionMode="Extended" IsMultiSelectCheckBoxEnabled="False" IsItemClickEnabled="True" ItemClick="FileList_ItemClick" ItemTemplate="{StaticResource MediumIconsItemTemplate}" DoubleTapped="FileGridView_DoubleTapped" RightTapped="FileGridView_RightTapped" KeyDown="FileGridView_KeyDown" SelectionChanged="FileGridView_SelectionChanged" ContextRequested="FileGridView_ContextRequested" ContainerContentChanging="FileList_ContainerContentChanging" Padding="8,8"
+                            <GridView x:Name="FileGridView" Visibility="Collapsed" SelectionMode="Extended" IsMultiSelectCheckBoxEnabled="False" IsItemClickEnabled="True" ItemClick="FileList_ItemClick" DoubleTapped="FileGridView_DoubleTapped" RightTapped="FileGridView_RightTapped" KeyDown="FileGridView_KeyDown" SelectionChanged="FileGridView_SelectionChanged" ContextRequested="FileGridView_ContextRequested" ContainerContentChanging="FileList_ContainerContentChanging" Padding="8,8"
                                       CanDragItems="True" AllowDrop="True" DragItemsStarting="FileList_DragItemsStarting" DragItemsCompleted="FileList_DragItemsCompleted" DragOver="FileList_DragOver" Drop="FileList_Drop" DragLeave="FileList_DragLeave">
                                 <GridView.ItemContainerStyle>
                                     <Style TargetType="GridViewItem">
@@ -338,9 +336,6 @@
                                 <Rectangle x:Name="SelectionBox" Fill="#330078D4" Stroke="#0078D4" StrokeThickness="1" RadiusX="2" RadiusY="2" Visibility="Collapsed"/>
                             </Canvas>
                         </Grid>
-
-                        <!-- ホーム画面専用ビュー (HomeViewControl) -->
-                        <home:HomeViewControl x:Name="HomeView" Visibility="Collapsed"/>
                     </Grid>
                 </Grid>
 
@@ -349,9 +344,6 @@
                                          PointerPressed="PreviewSplitter_PointerPressed" PointerMoved="PreviewSplitter_PointerMoved" PointerReleased="PreviewSplitter_PointerReleased">
                     <Rectangle Width="1" Fill="{ThemeResource CardStrokeColorDefaultBrush}" HorizontalAlignment="Center" VerticalAlignment="Stretch"/>
                 </controls:SplitterHandle>
-
-                <!-- プレビュー & 簡易プロパティペイン (PreviewPaneControl) -->
-                <preview:PreviewPaneControl x:Name="PreviewPane" Grid.Column="4" Visibility="Collapsed"/>
             </Grid>
             <Grid x:Name="SettingsTabHostGrid" Visibility="Collapsed"/>
         </Grid>
@@ -360,8 +352,6 @@
         <status:StatusBarControl x:Name="StatusBar" Grid.Row="3"/>
 
         <!-- ファイル転送進捗オーバーレイ -->
-        <Grid x:Name="FileTransferOverlayGrid" Grid.Row="0" Grid.RowSpan="4" Visibility="Collapsed" Background="#26000000" Canvas.ZIndex="500">
-            <dialogs:FileTransferDialog x:Name="TransferDialogControl" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-        </Grid>
+        <Grid x:Name="FileTransferOverlayGrid" Grid.Row="0" Grid.RowSpan="4" Visibility="Collapsed" Background="#26000000" Canvas.ZIndex="500"/>
     </Grid>
 </Window>

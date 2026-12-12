@@ -308,9 +308,7 @@ pub fn is_reparse_point(path: &Path) -> bool {
 /// using parallel directory walking (`jwalk`) with reparse-point loop prevention.
 pub fn collect_source_tree(input_paths: &[String]) -> SourceCollection {
     let mut collection = SourceCollection::default();
-    let threads = std::thread::available_parallelism()
-        .map(|n| n.get().clamp(2, 8))
-        .unwrap_or(4);
+    let pool = std::sync::Arc::clone(crate::win_walk::global_fs_pool());
 
     for raw in input_paths {
         let p = Path::new(raw);
@@ -342,7 +340,10 @@ pub fn collect_source_tree(input_paths: &[String]) -> SourceCollection {
             let walker = jwalk::WalkDir::new(p)
                 .skip_hidden(false)
                 .follow_links(false)
-                .parallelism(jwalk::Parallelism::RayonNewPool(threads))
+                .parallelism(jwalk::Parallelism::RayonExistingPool {
+                    pool: std::sync::Arc::clone(&pool),
+                    busy_timeout: None,
+                })
                 .process_read_dir(|_depth, _path, _state, children| {
                     for child_res in children.iter_mut() {
                         if let Ok(entry) = child_res {

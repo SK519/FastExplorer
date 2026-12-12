@@ -502,15 +502,25 @@ namespace FastExplorer
             {
                 if (SetField(ref _isSelected, value))
                 {
+                    OnPropertyChanged(nameof(IsSelectedNullable));
                     ItemSelectionChanged?.Invoke(this, value);
                     SelectionVisualsCallback?.Invoke();
                 }
             }
         }
 
+        public bool? IsSelectedNullable
+        {
+            get => _isSelected;
+            set => IsSelected = value == true;
+        }
+
         public void SetIsSelectedSilently(bool value)
         {
-            SetField(ref _isSelected, value, nameof(IsSelected));
+            if (SetField(ref _isSelected, value, nameof(IsSelected)))
+            {
+                OnPropertyChanged(nameof(IsSelectedNullable));
+            }
         }
 
         private static bool _globalShowCheckBoxes;

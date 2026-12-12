@@ -85,15 +85,15 @@ namespace FastExplorer.Core
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool FindNextFileW(nint hFindFile, out WIN32_FIND_DATAW lpFindFileData);
 
-        [DllImport("kernel32.dll", SetLastError = true)]
+        [LibraryImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool FindClose(nint hFindFile);
+        public static partial bool FindClose(nint hFindFile);
 
-        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-        public static extern uint GetLogicalDriveStringsW(uint nBufferLength, [Out] char[] lpBuffer);
+        [LibraryImport("kernel32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+        public static partial uint GetLogicalDriveStringsW(uint nBufferLength, [Out] char[] lpBuffer);
 
-        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-        public static extern uint GetDriveTypeW(string lpRootPathName);
+        [LibraryImport("kernel32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+        public static partial uint GetDriveTypeW(string lpRootPathName);
 
         public const uint DRIVE_UNKNOWN = 0;
         public const uint DRIVE_NO_ROOT_DIR = 1;
@@ -166,8 +166,8 @@ namespace FastExplorer.Core
         public const uint OPEN_EXISTING = 3;
         public const uint FILE_BEGIN = 0;
 
-        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-        public static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(
+        [LibraryImport("kernel32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+        public static partial Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(
             string lpFileName,
             uint dwDesiredAccess,
             uint dwShareMode,
@@ -176,9 +176,9 @@ namespace FastExplorer.Core
             uint dwFlagsAndAttributes,
             nint hTemplateFile);
 
-        [DllImport("kernel32.dll", SetLastError = true)]
+        [LibraryImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool DeviceIoControl(
+        public static partial bool DeviceIoControl(
             Microsoft.Win32.SafeHandles.SafeFileHandle hDevice,
             uint dwIoControlCode,
             ref DUPLICATE_EXTENTS_DATA lpInBuffer,
@@ -188,13 +188,13 @@ namespace FastExplorer.Core
             out uint lpBytesReturned,
             nint lpOverlapped);
 
-        [DllImport("kernel32.dll", SetLastError = true)]
+        [LibraryImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool SetEndOfFile(Microsoft.Win32.SafeHandles.SafeFileHandle hFile);
+        public static partial bool SetEndOfFile(Microsoft.Win32.SafeHandles.SafeFileHandle hFile);
 
-        [DllImport("kernel32.dll", SetLastError = true)]
+        [LibraryImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool SetFilePointerEx(
+        public static partial bool SetFilePointerEx(
             Microsoft.Win32.SafeHandles.SafeFileHandle hFile,
             long liDistanceToMove,
             out long lpNewFilePointer,
@@ -217,11 +217,11 @@ namespace FastExplorer.Core
         public const uint SHERB_NOPROGRESSUI = 0x00000002;
         public const uint SHERB_NOSOUND = 0x00000004;
 
-        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
-        public static extern int SHEmptyRecycleBinW(nint hwnd, string? pszRootPath, uint dwFlags);
+        [LibraryImport("shell32.dll", StringMarshalling = StringMarshalling.Utf16)]
+        public static partial int SHEmptyRecycleBinW(nint hwnd, string? pszRootPath, uint dwFlags);
 
-        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
-        public static extern int SHQueryRecycleBinW(string? pszRootPath, ref SHQUERYRBINFO pSHQueryRBInfo);
+        [LibraryImport("shell32.dll", StringMarshalling = StringMarshalling.Utf16)]
+        public static partial int SHQueryRecycleBinW(string? pszRootPath, ref SHQUERYRBINFO pSHQueryRBInfo);
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         public struct SHELLEXECUTEINFOW
@@ -306,11 +306,11 @@ namespace FastExplorer.Core
             public nint hwnd;
         }
 
-        [DllImport("ole32.dll", CharSet = CharSet.Unicode, PreserveSig = true)]
-        public static extern int CoGetObject(
-            [MarshalAs(UnmanagedType.LPWStr)] string pszName,
-            [In] ref BIND_OPTS3 pBindOptions,
-            [In] in Guid riid,
+        [LibraryImport("ole32.dll", StringMarshalling = StringMarshalling.Utf16)]
+        public static partial int CoGetObject(
+            string pszName,
+            ref BIND_OPTS3 pBindOptions,
+            in Guid riid,
             out nint ppv);
 
         [ComImport]
@@ -388,32 +388,32 @@ namespace FastExplorer.Core
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool ShellExecuteEx(ref SHELLEXECUTEINFO lpExecInfo);
 
-        [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        public static extern int SHParseDisplayName(
-            [MarshalAs(UnmanagedType.LPWStr)] string pszName,
+        [LibraryImport("shell32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+        public static partial int SHParseDisplayName(
+            string pszName,
             nint pbc,
             out nint ppidl,
             uint sfgaoIn,
             out uint psfgaoOut);
 
-        [DllImport("shell32.dll", SetLastError = true)]
-        public static extern int SHBindToParent(
+        [LibraryImport("shell32.dll", SetLastError = true)]
+        public static partial int SHBindToParent(
             nint pidl,
-            [In] in Guid riid,
+            in Guid riid,
             out nint ppv,
             out nint ppidlLast);
 
-        [DllImport("shell32.dll", SetLastError = true)]
-        public static extern int SHGetDesktopFolder(out nint ppshf);
+        [LibraryImport("shell32.dll", SetLastError = true)]
+        public static partial int SHGetDesktopFolder(out nint ppshf);
 
-        [DllImport("shell32.dll")]
-        public static extern void ILFree(nint pidl);
+        [LibraryImport("shell32.dll")]
+        public static partial void ILFree(nint pidl);
 
-        [DllImport("shell32.dll")]
-        public static extern nint ILCombine(nint pidl1, nint pidl2);
+        [LibraryImport("shell32.dll")]
+        public static partial nint ILCombine(nint pidl1, nint pidl2);
 
-        [DllImport("shell32.dll")]
-        public static extern nint ILFindLastID(nint pidl);
+        [LibraryImport("shell32.dll")]
+        public static partial nint ILFindLastID(nint pidl);
 
         #region Shell Item Image Factory (Thumbnails & High-DPI Icons)
 
@@ -459,21 +459,21 @@ namespace FastExplorer.Core
 
         public static readonly Guid IID_IShellItemImageFactory = new("bcc18b79-ba16-442f-80c4-8a59c30c463b");
 
-        [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        public static extern int SHCreateItemFromParsingName(
-            [MarshalAs(UnmanagedType.LPWStr)] string pszPath,
+        [LibraryImport("shell32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+        public static partial int SHCreateItemFromParsingName(
+            string pszPath,
             nint pbc,
-            [In] in Guid riid,
+            in Guid riid,
             out nint ppv);
 
-        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-        public static extern uint PrivateExtractIcons(
+        [LibraryImport("user32.dll", EntryPoint = "PrivateExtractIconsW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+        public static partial uint PrivateExtractIcons(
             string szFileName,
             int nIconIndex,
             int cxIcon,
             int cyIcon,
-            nint[] phicon,
-            uint[] piconid,
+            [Out] nint[] phicon,
+            [Out] uint[] piconid,
             uint nIcons,
             uint flags);
 
@@ -520,8 +520,8 @@ namespace FastExplorer.Core
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool RemoveWindowSubclass(nint hWnd, SubclassProc pfnSubclass, nuint uIdSubclass);
 
-        [DllImport("comctl32.dll", SetLastError = true)]
-        public static extern nint DefSubclassProc(nint hWnd, uint uMsg, nint wParam, nint lParam);
+        [LibraryImport("comctl32.dll", SetLastError = true)]
+        public static partial nint DefSubclassProc(nint hWnd, uint uMsg, nint wParam, nint lParam);
 
         [DllImport("combase.dll", SetLastError = true)]
         public static extern int RoGetActivationFactory(
@@ -532,8 +532,8 @@ namespace FastExplorer.Core
         #endregion
 
         [SuppressGCTransition]
-        [DllImport("shlwapi.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
-        public static extern int StrCmpLogicalW(string psz1, string psz2);
+        [LibraryImport("shlwapi.dll", StringMarshalling = StringMarshalling.Utf16)]
+        public static partial int StrCmpLogicalW(string psz1, string psz2);
 
         #region Utilities
 

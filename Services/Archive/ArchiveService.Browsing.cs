@@ -117,33 +117,83 @@ namespace FastExplorer.Services
 
             if (string.IsNullOrWhiteSpace(path)) return false;
 
-            // 1. パス自体が既存のアーカイブファイルである場合
-            if (File.Exists(path) && IsSupportedArchive(path))
+            ReadOnlySpan<char> span = path.AsSpan().TrimEnd("\\/");
+            if (span.IsEmpty) return false;
+
+            // 仮想パスは即座に除外 (Zero-I/O)
+            if (span.Equals("Home", StringComparison.OrdinalIgnoreCase) ||
+                span.Equals("ThisPC", StringComparison.OrdinalIgnoreCase) ||
+                span.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) ||
+                span.StartsWith("::", StringComparison.Ordinal))
             {
-                archivePath = path;
-                internalSubPath = string.Empty;
-                return true;
+                return false;
             }
 
-            // 2. パスの祖先にアーカイブファイルが存在するか確認 (例: C:\path\file.zip\folder\sub)
-            string current = path;
-            var subParts = new List<string>();
+            // セグメント単位でアーカイブ拡張子候補を収集 (拡張子一致が無ければ 0 syscall で即 false)
+            List<int>? candidateEndIndices = null;
+            int idx = 0;
+            int len = span.Length;
 
-            while (!string.IsNullOrEmpty(current))
+            // UNC プレフィックス (\\server\share) やドライブレター (C:\) をスキップ
+            if (len >= 2 && span[0] == '\\' && span[1] == '\\')
             {
-                if (File.Exists(current) && IsSupportedArchive(current))
+                idx = 2;
+                int slashCount = 0;
+                while (idx < len && slashCount < 2)
                 {
-                    archivePath = current;
-                    subParts.Reverse();
-                    internalSubPath = string.Join("/", subParts).Replace('\\', '/').Trim('/');
+                    if (span[idx] == '\\' || span[idx] == '/')
+                        slashCount++;
+                    idx++;
+                }
+            }
+            else if (len >= 2 && span[1] == ':')
+            {
+                idx = (len >= 3 && (span[2] == '\\' || span[2] == '/')) ? 3 : 2;
+            }
+
+            while (idx < len)
+            {
+                while (idx < len && (span[idx] == '\\' || span[idx] == '/'))
+                    idx++;
+                if (idx >= len) break;
+
+                int segStart = idx;
+                while (idx < len && span[idx] != '\\' && span[idx] != '/')
+                    idx++;
+                int segEnd = idx;
+
+                ReadOnlySpan<char> segment = span[segStart..segEnd];
+                ReadOnlySpan<char> ext = Path.GetExtension(segment);
+                if (!ext.IsEmpty && SupportedArchiveExtensionsLookup.Contains(ext))
+                {
+                    candidateEndIndices ??= new List<int>(2);
+                    candidateEndIndices.Add(segEnd);
+                }
+            }
+
+            if (candidateEndIndices == null)
+            {
+                return false;
+            }
+
+            // 最も深い候補から File.Exists で確認 (通常は末尾ファイルが一致するため 1 回のチェックで確定)
+            for (int i = candidateEndIndices.Count - 1; i >= 0; i--)
+            {
+                int endIdx = candidateEndIndices[i];
+                string candidate = endIdx == len ? path : span[..endIdx].ToString();
+                if (File.Exists(candidate))
+                {
+                    archivePath = candidate;
+                    if (endIdx < len)
+                    {
+                        internalSubPath = span[endIdx..].ToString().Replace('\\', '/').Trim('/');
+                    }
+                    else
+                    {
+                        internalSubPath = string.Empty;
+                    }
                     return true;
                 }
-
-                string? parent = Path.GetDirectoryName(current);
-                string part = Path.GetFileName(current);
-                if (string.IsNullOrEmpty(parent) || parent == current) break;
-                if (!string.IsNullOrEmpty(part)) subParts.Add(part);
-                current = parent;
             }
 
             return false;

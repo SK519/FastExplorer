@@ -10,6 +10,7 @@ namespace FastExplorer
         #region Home View Logic
 
         private bool _homeEventsInitialized;
+        private Views.MainWindow.Home.HomeViewControl? HomeView;
 
         private void InitializeHomeEvents()
         {
@@ -52,16 +53,25 @@ namespace FastExplorer
             });
         }
 
+        private void EnsureHomeViewLoaded()
+        {
+            if (HomeView == null)
+            {
+                HomeView = new Views.MainWindow.Home.HomeViewControl { Visibility = Visibility.Collapsed };
+                MainContentHostGrid.Children.Add(HomeView);
+            }
+            InitializeHomeEvents();
+        }
+
         public void UpdateHomeViewVisibility()
         {
             if (CurrentTab == null) return;
-
-            InitializeHomeEvents();
 
             bool isHome = CurrentTab.CurrentPath.Equals("Home", StringComparison.OrdinalIgnoreCase) && !CurrentTab.IsSearchMode;
 
             if (isHome)
             {
+                EnsureHomeViewLoaded();
                 FileListContainer.Visibility = Visibility.Collapsed;
                 if (FileListHeader != null) FileListHeader.Visibility = Visibility.Collapsed;
                 if (HomeView != null) HomeView.Visibility = Visibility.Visible;
@@ -77,7 +87,7 @@ namespace FastExplorer
                 }
                 else
                 {
-                    if (FileGridView.ItemsSource != CurrentTab.Items) FileGridView.ItemsSource = CurrentTab.Items;
+                    if (FileGridView != null && FileGridView.ItemsSource != CurrentTab.Items) FileGridView.ItemsSource = CurrentTab.Items;
                 }
                 if (FileListHeader != null)
                 {

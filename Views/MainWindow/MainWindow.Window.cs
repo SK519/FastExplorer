@@ -252,12 +252,125 @@ namespace FastExplorer
                         presenter.Maximize();
                     }
                 }
-
-                AppWindow.Closing += (s, e) => SaveWindowState();
             }
             catch (Exception ex)
             {
                 Debug.WriteLine($"[WindowState] Error restoring: {ex.Message}");
+            }
+        }
+
+        private bool ShouldHideInsteadOfClose() =>
+            _isPrimaryWindow &&
+            !App.IsExiting &&
+            !Debugger.IsAttached &&
+            ConfigService.Current.Startup.ResidentOnBoot &&
+            App.OpenWindows.Count <= 1;
+
+        private void MainWindow_AppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
+        {
+            if (_isPrimaryWindow)
+            {
+                SaveWindowState();
+            }
+
+            if (ShouldHideInsteadOfClose())
+            {
+                args.Cancel = true;
+                HideToBackground();
+            }
+        }
+
+        public void RequestWindowClose()
+        {
+            if (ShouldHideInsteadOfClose())
+            {
+                SaveWindowState();
+                HideToBackground();
+                return;
+            }
+            this.Close();
+        }
+
+        public void HideToBackground()
+        {
+            if (IsHiddenInBackground) return;
+            IsHiddenInBackground = true;
+
+            CancelActiveRenaming();
+            ResetTabHoverTimer();
+
+            _shellPrefetchCts?.Cancel();
+            _shellPrefetchCts?.Dispose();
+            _shellPrefetchCts = null;
+
+            _shellMenuLoadCts?.Cancel();
+            _shellMenuLoadCts?.Dispose();
+            _shellMenuLoadCts = null;
+
+            ClearShellPrefetchCache();
+            PreviewPane?.ClearPreview();
+
+            if (FileListView != null) FileListView.ItemsSource = null;
+            if (FileGridView != null) FileGridView.ItemsSource = null;
+
+            _suppressSelectionChangedBind = true;
+            try
+            {
+                MainTabView.TabItems.Clear();
+            }
+            finally
+            {
+                _suppressSelectionChangedBind = false;
+            }
+
+            foreach (var navTab in _tabs.ToList())
+            {
+                UnhookTabEvents(navTab);
+                navTab.Dispose();
+            }
+            _tabs.Clear();
+            _lastActiveTab = null;
+            _appliedUiViewMode = null;
+            _appliedUiViewScale = null;
+            SettingsTabHostGrid.Children.Clear();
+
+            AppWindow.Hide();
+            TrimWorkingMemory(aggressive: true);
+        }
+
+        public void RestoreFromBackground(string? initialPath = null, string? selectItemName = null)
+        {
+            bool wasHidden = IsHiddenInBackground;
+            IsHiddenInBackground = false;
+
+            if (AppWindow.Presenter is OverlappedPresenter presenter &&
+                presenter.State == OverlappedPresenterState.Minimized)
+            {
+                presenter.Restore();
+            }
+
+            _lastActivatedRefreshTimestamp = Stopwatch.GetTimestamp();
+
+            if (!string.IsNullOrEmpty(initialPath))
+            {
+                CreateNewTab(initialPath, selectItemName);
+            }
+            else if (TabCount == 0)
+            {
+                CreateNewTab(ConfigService.Current.Startup.DefaultPath, null);
+            }
+
+            AppWindow.Show();
+            Activate();
+            Win32Interop.ForceForegroundWindow(WindowHandle);
+
+            if (wasHidden)
+            {
+                if (!string.IsNullOrWhiteSpace(ConfigService.Current.Ui.BackgroundImagePath))
+                {
+                    ApplyWallpaper();
+                }
+                RefreshSidebar();
             }
         }
 
@@ -465,27 +578,29 @@ namespace FastExplorer
         {
             this.DispatcherQueue.TryEnqueue(() =>
             {
-                this.AppWindow.Show();
-                if (this.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
-                {
-                    if (presenter.State == Microsoft.UI.Windowing.OverlappedPresenterState.Minimized)
-                    {
-                        presenter.Restore();
-                    }
-                }
-                this.Activate();
-                Win32Interop.ForceForegroundWindow(WindowHandle);
-
-                if (TabCount == 0)
-                {
-                    CreateNewTab(ConfigService.Current.Startup.DefaultPath);
-                }
+                RestoreFromBackground(null, null);
             });
         }
 
+        private const uint WM_QUERYENDSESSION = 0x0011;
+        private const uint WM_ENDSESSION = 0x0016;
+
         private nint MainWindowWndProc(nint hWnd, uint uMsg, nuint wParam, nint lParam, nuint uIdSubclass, nuint dwRefData)
         {
-            if (uMsg == Win32Interop.WM_XBUTTONUP)
+            if (uMsg == WM_QUERYENDSESSION)
+            {
+                return (nint)1;
+            }
+            else if (uMsg == WM_ENDSESSION && wParam != 0)
+            {
+                this.DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (_isPrimaryWindow) SaveWindowState();
+                    App.RequestFullExit();
+                });
+                return nint.Zero;
+            }
+            else if (uMsg == Win32Interop.WM_XBUTTONUP)
             {
                 int button = (int)((wParam >> 16) & 0xFFFF);
                 if (button == Win32Interop.XBUTTON1) // 戻る (Back)

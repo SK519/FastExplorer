@@ -182,21 +182,13 @@ namespace FastExplorer.Services
                     if (_thumbnailSourceCache.TryGetValue(key, out var cachedThumb))
                     {
                         TouchThumbnailKey(key);
-                        _dispatcherQueue?.TryEnqueue(DispatcherQueuePriority.Low, () =>
-                        {
-                            if (gen == Volatile.Read(ref _queueGeneration))
-                                item.Icon = cachedThumb;
-                        });
+                        EnqueuePendingUiUpdate(new PendingIconUpdate(item, null, cachedThumb, key, false, false, gen));
                         continue;
                     }
                     if (_imageSourceCache.TryGetValue(key, out var cachedSrc))
                     {
                         TouchImageKey(key);
-                        _dispatcherQueue?.TryEnqueue(DispatcherQueuePriority.Low, () =>
-                        {
-                            if (gen == Volatile.Read(ref _queueGeneration))
-                                item.Icon = cachedSrc;
-                        });
+                        EnqueuePendingUiUpdate(new PendingIconUpdate(item, null, cachedSrc, key, false, false, gen));
                         continue;
                     }
 
@@ -341,7 +333,7 @@ namespace FastExplorer.Services
         }
 
         /// <summary>
-        /// UIスレッドへディスパッチし、成功すれば bitmap / semaphore の所有権を引き継ぐ。
+        /// UIスレッドへバッチキューイングし、成功すれば bitmap / semaphore の所有権を引き継ぐ。
         /// WriteableBitmap へのピクセルコピー後に即座に SoftwareBitmap を Dispose するため、
         /// SoftwareBitmapSource 特有の RO_E_CLOSED (0x80000013) クラッシュを完全に排除する。
         /// </summary>
@@ -373,11 +365,7 @@ namespace FastExplorer.Services
                 }
                 else
                 {
-                    _dispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
-                    {
-                        if (gen == Volatile.Read(ref _queueGeneration))
-                            item.Icon = existingThumb;
-                    });
+                    EnqueuePendingUiUpdate(new PendingIconUpdate(item, null, existingThumb, cacheKey, false, false, gen));
                 }
                 return false;
             }
@@ -391,59 +379,117 @@ namespace FastExplorer.Services
                 }
                 else
                 {
-                    _dispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
-                    {
-                        if (gen == Volatile.Read(ref _queueGeneration))
-                            item.Icon = existingImg;
-                    });
+                    EnqueuePendingUiUpdate(new PendingIconUpdate(item, null, existingImg, cacheKey, false, false, gen));
                 }
                 return false;
             }
 
-            bool enqueued = _dispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+            EnqueuePendingUiUpdate(new PendingIconUpdate(item, softwareBitmap, null, cacheKey, disposeAfterUpload, releaseSemaphore, gen));
+            return true;
+        }
+
+        private void EnqueuePendingUiUpdate(PendingIconUpdate update)
+        {
+            _pendingUiUpdates.Enqueue(update);
+            ScheduleUiFlush();
+        }
+
+        private void ScheduleUiFlush()
+        {
+            if (Interlocked.CompareExchange(ref _uiFlushScheduled, 1, 0) != 0)
             {
-                try
-                {
-                    if (gen != Volatile.Read(ref _queueGeneration))
-                    {
-                        return;
-                    }
+                return;
+            }
 
-                    if (_thumbnailSourceCache.TryGetValue(cacheKey, out var cachedSource) ||
-                        _imageSourceCache.TryGetValue(cacheKey, out cachedSource))
-                    {
-                        item.Icon = cachedSource;
-                        return;
-                    }
-
-                    var wb = CreateWriteableBitmapFromSoftwareBitmap(softwareBitmap);
-                    if (wb != null)
-                    {
-                        AddSourceToCache(cacheKey, wb);
-                        if (gen == Volatile.Read(ref _queueGeneration))
-                        {
-                            item.Icon = wb;
-                        }
-                    }
-                }
-                catch (Exception ex)
+            var dq = _dispatcherQueue;
+            if (dq == null || !dq.TryEnqueue(DispatcherQueuePriority.Low, FlushPendingUiUpdates))
+            {
+                Volatile.Write(ref _uiFlushScheduled, 0);
+                while (_pendingUiUpdates.TryDequeue(out var upd))
                 {
-                    System.Diagnostics.Debug.WriteLine($"[IconThumbnailService] SetIconToItem error: {ex.Message}");
-                }
-                finally
-                {
-                    if (disposeAfterUpload)
+                    if (upd.DisposeAfterUpload && upd.Bitmap != null && !IsSharedBitmap(upd.Bitmap))
                     {
-                        try { softwareBitmap.Dispose(); } catch { }
+                        try { upd.Bitmap.Dispose(); } catch { }
                     }
-                    if (releaseSemaphore)
+                    if (upd.ReleaseSemaphore)
                     {
                         try { _inFlightSemaphore.Release(); } catch { }
                     }
                 }
-            });
+            }
+        }
 
-            return enqueued;
+        private void FlushPendingUiUpdates()
+        {
+            int uploads = 0;
+            int processed = 0;
+
+            try
+            {
+                while (uploads < MaxBitmapUploadsPerFlush &&
+                       processed < MaxTotalUpdatesPerFlush &&
+                       _pendingUiUpdates.TryDequeue(out var upd))
+                {
+                    processed++;
+                    try
+                    {
+                        if (upd.Generation != Volatile.Read(ref _queueGeneration))
+                        {
+                            continue;
+                        }
+
+                        if (upd.ReadySource != null)
+                        {
+                            upd.Item.Icon = upd.ReadySource;
+                            continue;
+                        }
+
+                        if (_thumbnailSourceCache.TryGetValue(upd.CacheKey, out var cachedSource) ||
+                            _imageSourceCache.TryGetValue(upd.CacheKey, out cachedSource))
+                        {
+                            upd.Item.Icon = cachedSource;
+                            continue;
+                        }
+
+                        if (upd.Bitmap != null)
+                        {
+                            uploads++;
+                            var wb = CreateWriteableBitmapFromSoftwareBitmap(upd.Bitmap);
+                            if (wb != null)
+                            {
+                                AddSourceToCache(upd.CacheKey, wb);
+                                if (upd.Generation == Volatile.Read(ref _queueGeneration))
+                                {
+                                    upd.Item.Icon = wb;
+                                }
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        System.Diagnostics.Debug.WriteLine($"[IconThumbnailService] FlushPendingUiUpdates error: {ex.Message}");
+                    }
+                    finally
+                    {
+                        if (upd.DisposeAfterUpload && upd.Bitmap != null && !IsSharedBitmap(upd.Bitmap))
+                        {
+                            try { upd.Bitmap.Dispose(); } catch { }
+                        }
+                        if (upd.ReleaseSemaphore)
+                        {
+                            try { _inFlightSemaphore.Release(); } catch { }
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                Volatile.Write(ref _uiFlushScheduled, 0);
+                if (!_pendingUiUpdates.IsEmpty)
+                {
+                    ScheduleUiFlush();
+                }
+            }
         }
     }
 }

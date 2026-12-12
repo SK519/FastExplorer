@@ -1,16 +1,24 @@
 # Build script for FastExplorerWatcher (Rust Native - windows-rs)
 param(
     [string]$Arch = "x64", # "x64" or "arm64"
-    [switch]$DebugBuild
+    [switch]$DebugBuild,
+    [switch]$AllowLockedSkip
 )
 
 $ErrorActionPreference = "Stop"
 
-$ProjectDir = $PSScriptRoot
+if (-not (Get-Command "cargo" -ErrorAction SilentlyContinue)) {
+    $cargoBin = Join-Path $env:USERPROFILE ".cargo\bin"
+    if (Test-Path (Join-Path $cargoBin "cargo.exe")) {
+        $env:PATH = "$cargoBin;$env:PATH"
+    }
+}
+
+$ProjectDir = Split-Path -Parent $PSScriptRoot
 $CrateDir = "$ProjectDir\Native\fast_watcher"
 $Target = if ($Arch -ieq "arm64") { "aarch64-pc-windows-msvc" } else { "x86_64-pc-windows-msvc" }
 $Profile = if ($DebugBuild) { "debug" } else { "release" }
-$OutputDir = "$ProjectDir\Watcher\bin"
+$OutputDir = "$CrateDir\bin\win-$Arch"
 
 if (-not (Test-Path $OutputDir)) {
     New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
@@ -39,6 +47,18 @@ if (-not (Test-Path $BuiltExe)) {
     exit 1
 }
 
-Copy-Item $BuiltExe "$OutputDir\FastExplorerWatcher.exe" -Force
-$size = (Get-Item "$OutputDir\FastExplorerWatcher.exe").Length
-Write-Host "Build SUCCESS: $OutputDir\FastExplorerWatcher.exe (Size: $([math]::Round($size / 1KB, 1)) KB / $size bytes)" -ForegroundColor Green
+$DestExe = "$OutputDir\FastExplorerWatcher.exe"
+try {
+    Copy-Item $BuiltExe $DestExe -Force
+    (Get-Item $DestExe).LastWriteTime = Get-Date
+    $size = (Get-Item $DestExe).Length
+    Write-Host "Build SUCCESS: $DestExe (Size: $([math]::Round($size / 1KB, 1)) KB / $size bytes)" -ForegroundColor Green
+}
+catch {
+    if ($AllowLockedSkip) {
+        Write-Warning "FastExplorerWatcher.exe is currently running/locked; skipping copy to $DestExe (new build is at $BuiltExe)."
+    }
+    else {
+        throw
+    }
+}

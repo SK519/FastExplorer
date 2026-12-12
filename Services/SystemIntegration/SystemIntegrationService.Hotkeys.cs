@@ -46,7 +46,7 @@ namespace FastExplorer.Services
 
         public static bool RegisterWinEHotKey(nint hWnd)
         {
-            EnsureCleanExplorerDisabledHotkeys();
+            System.Threading.Tasks.Task.Run(EnsureCleanExplorerDisabledHotkeys);
 
             // 1. RegisterHotKey を試行
             if (hWnd != nint.Zero)
@@ -68,9 +68,7 @@ namespace FastExplorer.Services
                 if (_hookHandle == nint.Zero)
                 {
                     _hookProc = HookCallback;
-                    using var curProcess = Process.GetCurrentProcess();
-                    using var curModule = curProcess.MainModule;
-                    nint hModule = Win32Interop.GetModuleHandle(curModule?.ModuleName);
+                    nint hModule = Win32Interop.GetModuleHandle(null);
 
                     _hookHandle = Win32Interop.SetWindowsHookEx(
                         Win32Interop.WH_KEYBOARD_LL,

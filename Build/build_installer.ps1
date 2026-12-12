@@ -17,7 +17,7 @@ if ([string]::IsNullOrWhiteSpace($CleanVersion)) {
     $CleanVersion = "1.0.0"
 }
 
-$ProjectDir = $PSScriptRoot
+$ProjectDir = Split-Path -Parent $PSScriptRoot
 Set-Location $ProjectDir
 
 # Clean dist folder (delete previous installer artifacts)
@@ -31,21 +31,21 @@ if (Test-Path $distDir) {
 
 Write-Host "1. Publishing Release build for win-$Arch (Version: $CleanVersion)..." -ForegroundColor Cyan
 
-# Publish specified architecture with version metadata
-dotnet publish -c Release -r "win-$Arch" /p:Platform=$Arch --self-contained true /p:PublishReadyToRun=true /p:Version=$CleanVersion /p:AssemblyVersion=$CleanVersion /p:FileVersion=$CleanVersion /p:InformationalVersion=$CleanVersion
+# Publish specified architecture with version metadata (Rust is built explicitly in steps 1.4 and 1.5)
+dotnet publish -c Release -r "win-$Arch" /p:Platform=$Arch /p:BuildRustNative=false --self-contained true /p:PublishReadyToRun=true /p:Version=$CleanVersion /p:AssemblyVersion=$CleanVersion /p:FileVersion=$CleanVersion /p:InformationalVersion=$CleanVersion
 
 # Copy icon.ico to publish directory
-Copy-Item "icon.ico" "bin\Release\net10.0-windows10.0.19041.0\win-$Arch\publish\" -Force
+Copy-Item "$ProjectDir\Assets\icon.ico" "bin\Release\net10.0-windows10.0.19041.0\win-$Arch\publish\" -Force
 
 # Build Rust fast_archive.dll and copy to publish directory
 Write-Host "`n1.4. Building Rust fast_archive.dll..." -ForegroundColor Cyan
-& "$ProjectDir\build_archive.ps1" -Arch $Arch
+& "$ProjectDir\Build\build_archive.ps1" -Arch $Arch
 Copy-Item "$ProjectDir\Native\fast_archive\bin\win-$Arch\fast_archive.dll" "bin\Release\net10.0-windows10.0.19041.0\win-$Arch\publish\" -Force
 
 # Build Rust FastExplorerWatcher.exe and copy to publish directory
 Write-Host "`n1.5. Building Rust FastExplorerWatcher..." -ForegroundColor Cyan
-& "$ProjectDir\build_watcher.ps1" -Arch $Arch
-Copy-Item "$ProjectDir\Watcher\bin\FastExplorerWatcher.exe" "bin\Release\net10.0-windows10.0.19041.0\win-$Arch\publish\" -Force
+& "$ProjectDir\Build\build_watcher.ps1" -Arch $Arch
+Copy-Item "$ProjectDir\Native\fast_watcher\bin\win-$Arch\FastExplorerWatcher.exe" "bin\Release\net10.0-windows10.0.19041.0\win-$Arch\publish\" -Force
 
 # Clean up unnecessary language folders and unused files from publish directory
 $publishDir = "$ProjectDir\bin\Release\net10.0-windows10.0.19041.0\win-$Arch\publish"
@@ -124,7 +124,7 @@ if (-not $iscc -or -not (Test-Path $iscc)) {
 
 Write-Host "`n2. Compiling Installer with Inno Setup (Version: $CleanVersion)..." -ForegroundColor Cyan
 $outputBaseFilename = "FastExplorer_Setup_v$CleanVersion"
-& $iscc "/DAppArch=$Arch" "/DMyAppVersion=$CleanVersion" "/DOutputBaseFilename=$outputBaseFilename" "$ProjectDir\installer.iss"
+& $iscc "/DAppArch=$Arch" "/DMyAppVersion=$CleanVersion" "/DOutputBaseFilename=$outputBaseFilename" "$ProjectDir\Build\installer.iss"
 
 # Also create FastExplorer_Setup.exe copy for convenient local testing
 if (Test-Path "$ProjectDir\dist\$outputBaseFilename.exe") {

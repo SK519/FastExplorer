@@ -19,8 +19,8 @@ namespace FastExplorer
 
         private void ClearWallpaperVisuals(bool clearStaticCache)
         {
-            BackgroundHostGrid.Visibility = Visibility.Collapsed;
-            BackgroundImageHost.Source = null;
+            if (BackgroundHostGrid != null) BackgroundHostGrid.Visibility = Visibility.Collapsed;
+            if (BackgroundImageHost != null) BackgroundImageHost.Source = null;
             _currentLoadedWallpaperPath = null;
 
             if (clearStaticCache)
@@ -66,6 +66,7 @@ namespace FastExplorer
                 }
 
                 // 不透明度・ティント・フィットを即時反映
+                if (BackgroundHostGrid == null || BackgroundImageHost == null) return;
                 UpdateWallpaperProperties();
 
                 // 画像の読み込み (同一パスの場合はキャッシュを即座に再利用)
@@ -123,12 +124,13 @@ namespace FastExplorer
             catch (Exception ex)
             {
                 Debug.WriteLine($"[Wallpaper] Error applying wallpaper: {ex.Message}");
-                BackgroundHostGrid.Visibility = Visibility.Collapsed;
+                if (BackgroundHostGrid != null) BackgroundHostGrid.Visibility = Visibility.Collapsed;
             }
         }
 
         public void UpdateWallpaperProperties()
         {
+            if (BackgroundImageHost == null || BackgroundTintOverlay == null) return;
             try
             {
                 var ui = ConfigService.Current.Ui;

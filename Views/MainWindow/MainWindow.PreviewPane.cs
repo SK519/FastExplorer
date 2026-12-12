@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using FastExplorer.Models;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 
 namespace FastExplorer
 {
@@ -9,11 +10,34 @@ namespace FastExplorer
     {
         #region Preview & Quick Properties Pane
 
+        private bool _previewPaneEventsInitialized;
+        private Views.MainWindow.Preview.PreviewPaneControl? PreviewPane;
+
+        private void EnsurePreviewPaneLoaded()
+        {
+            if (PreviewPane == null)
+            {
+                PreviewPane = new Views.MainWindow.Preview.PreviewPaneControl { Visibility = Visibility.Collapsed };
+                Grid.SetColumn(PreviewPane, 4);
+                ExplorerContentGrid.Children.Add(PreviewPane);
+            }
+            if (!_previewPaneEventsInitialized)
+            {
+                _previewPaneEventsInitialized = true;
+                PreviewPane.CloseRequested += (s, e) => ClosePreviewPane_Click(s, e);
+            }
+        }
+
         public bool IsPreviewPaneVisible
         {
             get => PreviewPane?.Visibility == Visibility.Visible;
             set
             {
+                if (value)
+                {
+                    EnsurePreviewPaneLoaded();
+                }
+
                 if (PreviewPane != null && PreviewSplitter != null && PreviewPaneColumn != null && PreviewSplitterColumn != null)
                 {
                     if (value)

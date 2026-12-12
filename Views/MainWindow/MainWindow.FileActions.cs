@@ -64,7 +64,7 @@ namespace FastExplorer
             _lastImeCompositionEndedTimestamp = Stopwatch.GetTimestamp();
         }
 
-        private void RenameBox_Loaded(object sender, RoutedEventArgs e)
+        internal void RenameBox_Loaded(object sender, RoutedEventArgs e)
         {
             if (sender is TextBox tb)
             {
@@ -121,7 +121,7 @@ namespace FastExplorer
             }
         }
 
-        private void RenameBox_KeyDown(object sender, KeyRoutedEventArgs e)
+        internal void RenameBox_KeyDown(object sender, KeyRoutedEventArgs e)
         {
             if (sender is TextBox tb && tb.DataContext is FileItem item && item.IsRenaming)
             {
@@ -150,7 +150,7 @@ namespace FastExplorer
             }
         }
 
-        private void RenameBox_LostFocus(object sender, RoutedEventArgs e)
+        internal void RenameBox_LostFocus(object sender, RoutedEventArgs e)
         {
             // 名前変更開始直後（Flyoutやメニューが閉じる際のフォーカス遷移時など）の誤検出を無視
             if (Stopwatch.GetElapsedTime(_renameStartedTimestamp).TotalMilliseconds < 250)

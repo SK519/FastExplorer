@@ -8,10 +8,6 @@
     mc:Ignorable="d"
     Background="{ThemeResource SolidBackgroundFillColorSecondaryBrush}">
 
-    <UserControl.Resources>
-        <ResourceDictionary Source="ms-appx:///Resources/LayoutTemplates.xaml"/>
-    </UserControl.Resources>
-
     <Grid x:Name="PreviewPaneGrid">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>

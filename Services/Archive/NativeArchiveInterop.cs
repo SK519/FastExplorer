@@ -138,16 +138,32 @@ namespace FastExplorer.Services
             nint batchJsonUtf8,
             nint userData);
 
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        private delegate int SearchBinaryBatchCallbackDelegate(
+            nint dataPtr,
+            nuint dataLen,
+            nint userData);
+
         [LibraryImport(DllName)]
         private static partial uint fa_version();
 
         [LibraryImport(DllName)]
         private static partial void fa_free_string(nint ptr);
 
+        [LibraryImport(DllName)]
+        private static partial void fa_free_buffer(nint ptr, nuint len);
+
         [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
         private static partial int fa_list_entries(
             string archivePath,
             out nint outJson,
+            out nint outError);
+
+        [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
+        private static partial int fa_list_entries_bin(
+            string archivePath,
+            out nint outData,
+            out nuint outLen,
             out nint outError);
 
         [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
@@ -231,7 +247,45 @@ namespace FastExplorer.Services
             int* cancelFlag,
             out nint outError);
 
+        [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
+        private static partial int fa_search_advanced_bin(
+            string optionsJson,
+            nint batchCb,
+            nint userData,
+            int* cancelFlag,
+            out nint outError);
+
+        [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
+        private static partial int fa_decode_thumbnail(
+            string filePath,
+            uint maxSize,
+            out nint outData,
+            out nuint outLen,
+            out uint outWidth,
+            out uint outHeight,
+            out uint outOrigWidth,
+            out uint outOrigHeight,
+            out nint outError);
+
+        [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
+        private static partial int fa_hash_file(
+            string filePath,
+            int* cancelFlag,
+            out nint outSha256Hex,
+            out nint outMd5Hex,
+            out nint outError);
+
         private static int _availabilityState; // 0 = unknown, 1 = available, -1 = unavailable
+        private static uint _engineVersion;
+
+        public static uint EngineVersion
+        {
+            get
+            {
+                _ = IsAvailable;
+                return Volatile.Read(ref _engineVersion);
+            }
+        }
 
         public static bool IsAvailable
         {
@@ -244,6 +298,7 @@ namespace FastExplorer.Services
                 {
                     uint ver = fa_version();
                     bool ok = ver >= 1;
+                    Volatile.Write(ref _engineVersion, ver);
                     Volatile.Write(ref _availabilityState, ok ? 1 : -1);
                     Debug.WriteLine($"[NativeArchiveInterop] fast_archive.dll loaded (v{ver})");
                     return ok;
@@ -266,6 +321,37 @@ namespace FastExplorer.Services
         public static void ClearListingCache()
         {
             ListingCache.Clear();
+        }
+
+        private static List<NativeArchiveEntryDto> DecodeArchiveEntriesBin(ReadOnlySpan<byte> data)
+        {
+            if (data.Length < 4) return new List<NativeArchiveEntryDto>();
+            int count = (int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(data);
+            var list = new List<NativeArchiveEntryDto>(Math.Min(count, 65536));
+            int offset = 4;
+
+            for (int i = 0; i < count && offset + 19 <= data.Length; i++)
+            {
+                bool isDir = (data[offset] & 1) != 0;
+                long size = (long)System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(data.Slice(offset + 1, 8));
+                long mtime = System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(data.Slice(offset + 9, 8));
+                int keyLen = System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(data.Slice(offset + 17, 2));
+                offset += 19;
+
+                if (offset + keyLen > data.Length) break;
+                string key = System.Text.Encoding.UTF8.GetString(data.Slice(offset, keyLen));
+                offset += keyLen;
+
+                list.Add(new NativeArchiveEntryDto
+                {
+                    Key = key,
+                    Size = size,
+                    IsDirectory = isDir,
+                    ModifiedUnixSec = mtime
+                });
+            }
+
+            return list;
         }
 
         private static string? ConsumeNativeString(nint ptr)
@@ -298,17 +384,42 @@ namespace FastExplorer.Services
                     return cached.Entries;
                 }
 
-                int code = fa_list_entries(archivePath, out nint outJson, out nint outErr);
-                string? json = ConsumeNativeString(outJson);
-                string? err = ConsumeNativeString(outErr);
-
-                if (code != FA_OK || string.IsNullOrEmpty(json))
+                List<NativeArchiveEntryDto>? entries;
+                if (EngineVersion >= 4)
                 {
-                    Debug.WriteLine($"[NativeArchiveInterop.ListEntries] Failed ({code}): {err}");
-                    return null;
+                    int code = fa_list_entries_bin(archivePath, out nint outData, out nuint outLen, out nint outErr);
+                    string? err = ConsumeNativeString(outErr);
+                    try
+                    {
+                        if (code != FA_OK || outData == nint.Zero || outLen < 4)
+                        {
+                            Debug.WriteLine($"[NativeArchiveInterop.ListEntries(bin)] Failed ({code}): {err}");
+                            return null;
+                        }
+                        entries = DecodeArchiveEntriesBin(new ReadOnlySpan<byte>((void*)outData, (int)outLen));
+                    }
+                    finally
+                    {
+                        if (outData != nint.Zero)
+                        {
+                            fa_free_buffer(outData, outLen);
+                        }
+                    }
                 }
+                else
+                {
+                    int code = fa_list_entries(archivePath, out nint outJson, out nint outErr);
+                    string? json = ConsumeNativeString(outJson);
+                    string? err = ConsumeNativeString(outErr);
 
-                var entries = JsonSerializer.Deserialize(json, NativeArchiveJsonContext.Default.ListNativeArchiveEntryDto);
+                    if (code != FA_OK || string.IsNullOrEmpty(json))
+                    {
+                        Debug.WriteLine($"[NativeArchiveInterop.ListEntries] Failed ({code}): {err}");
+                        return null;
+                    }
+
+                    entries = JsonSerializer.Deserialize(json, NativeArchiveJsonContext.Default.ListNativeArchiveEntryDto);
+                }
                 if (entries != null && entries.Count <= MaxCachedTotalEntries)
                 {
                     int currentTotal = 0;
@@ -538,6 +649,118 @@ namespace FastExplorer.Services
             finally
             {
                 Marshal.FreeHGlobal(flagsMem);
+            }
+        }
+
+        public static bool TryDecodeThumbnailBgra8(
+            string filePath,
+            uint maxSize,
+            out byte[]? rentedBuffer,
+            out int byteLen,
+            out int width,
+            out int height,
+            out uint origWidth,
+            out uint origHeight)
+        {
+            rentedBuffer = null;
+            byteLen = 0;
+            width = 0;
+            height = 0;
+            origWidth = 0;
+            origHeight = 0;
+
+            if (EngineVersion < 5 || string.IsNullOrWhiteSpace(filePath))
+                return false;
+
+            nint outData = nint.Zero;
+            nuint outLen = 0;
+            try
+            {
+                int code = fa_decode_thumbnail(
+                    filePath,
+                    maxSize,
+                    out outData,
+                    out outLen,
+                    out uint w,
+                    out uint h,
+                    out origWidth,
+                    out origHeight,
+                    out nint errPtr);
+                _ = ConsumeNativeString(errPtr);
+
+                if (code != FA_OK || outData == nint.Zero || outLen == 0 || outLen > int.MaxValue || w == 0 || h == 0)
+                    return false;
+
+                byteLen = (int)outLen;
+                width = (int)w;
+                height = (int)h;
+                rentedBuffer = System.Buffers.ArrayPool<byte>.Shared.Rent(byteLen);
+                new ReadOnlySpan<byte>((void*)outData, byteLen).CopyTo(rentedBuffer);
+                return true;
+            }
+            catch
+            {
+                if (rentedBuffer != null)
+                {
+                    System.Buffers.ArrayPool<byte>.Shared.Return(rentedBuffer);
+                    rentedBuffer = null;
+                }
+                return false;
+            }
+            finally
+            {
+                if (outData != nint.Zero)
+                {
+                    fa_free_buffer(outData, outLen);
+                }
+            }
+        }
+
+        public static bool TryHashFile(
+            string filePath,
+            CancellationToken ct,
+            out string sha256,
+            out string md5)
+        {
+            sha256 = string.Empty;
+            md5 = string.Empty;
+
+            if (EngineVersion < 5 || string.IsNullOrWhiteSpace(filePath))
+                return false;
+
+            nint flagMem = Marshal.AllocHGlobal(sizeof(int));
+            int* pCancel = (int*)flagMem;
+            Volatile.Write(ref *pCancel, ct.IsCancellationRequested ? 1 : 0);
+
+            using var reg = ct.Register(() => Volatile.Write(ref *pCancel, 1));
+            try
+            {
+                int code = fa_hash_file(
+                    filePath,
+                    pCancel,
+                    out nint outSha,
+                    out nint outMd5,
+                    out nint outErr);
+
+                string? s = ConsumeNativeString(outSha);
+                string? m = ConsumeNativeString(outMd5);
+                _ = ConsumeNativeString(outErr);
+
+                if (code == FA_OK && !string.IsNullOrEmpty(s) && !string.IsNullOrEmpty(m))
+                {
+                    sha256 = s;
+                    md5 = m;
+                    return true;
+                }
+                return false;
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(flagMem);
             }
         }
     }

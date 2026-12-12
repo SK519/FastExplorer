@@ -559,6 +559,34 @@
                                 </StackPanel>
                                 <NumberBox x:Name="MaxCacheMemoryBox" Grid.Column="1" Value="50" Minimum="10" Maximum="500" SmallChange="10" ValueChanged="MaxCacheMemoryBox_ValueChanged"/>
                             </Grid>
+
+                            <Rectangle Height="1" Fill="{ThemeResource CardStrokeColorDefaultBrush}"/>
+
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock Text="バックグラウンド常駐（高速起動）" FontWeight="Medium"/>
+                                    <TextBlock Text="ウィンドウを閉じてもバックグラウンドで省メモリ待機し、次回起動や Win+E を瞬時に表示します" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                </StackPanel>
+                                <ToggleSwitch x:Name="ToggleResidentOnBoot" Grid.Column="1" VerticalAlignment="Center" Toggled="ToggleResidentOnBoot_Toggled"/>
+                            </Grid>
+
+                            <Rectangle Height="1" Fill="{ThemeResource CardStrokeColorDefaultBrush}"/>
+
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock Text="アプリケーションを完全に終了" FontWeight="Medium"/>
+                                    <TextBlock Text="バックグラウンド常駐を含めて FastExplorer プロセスを終了します" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                </StackPanel>
+                                <Button Grid.Column="1" Content="完全に終了" Click="ExitAppCompletely_Click"/>
+                            </Grid>
                         </StackPanel>
                     </Border>
 

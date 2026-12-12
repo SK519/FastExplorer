@@ -202,6 +202,12 @@ namespace FastExplorer
                 string filePath = FullPath;
                 var (sha256, md5) = await Task.Run(() =>
                 {
+                    if (FastExplorer.Services.NativeArchiveInterop.TryHashFile(filePath, token, out string nativeSha, out string nativeMd5))
+                    {
+                        return (nativeSha, nativeMd5);
+                    }
+                    token.ThrowIfCancellationRequested();
+
                     using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 128 * 1024, FileOptions.SequentialScan);
                     using var sha256Alg = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
                     using var md5Alg = IncrementalHash.CreateHash(HashAlgorithmName.MD5);

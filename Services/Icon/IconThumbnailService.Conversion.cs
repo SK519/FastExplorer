@@ -54,6 +54,27 @@ namespace FastExplorer.Services
             }
         }
 
+        public static Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap? CreateWriteableBitmapFromPremultipliedBgra8(
+            byte[] bgraPixels,
+            int byteLength,
+            int width,
+            int height)
+        {
+            if (bgraPixels == null || byteLength <= 0 || width <= 0 || height <= 0) return null;
+            try
+            {
+                var wb = new Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap(width, height);
+                using var stream = wb.PixelBuffer.AsStream();
+                stream.Write(bgraPixels, 0, byteLength);
+                wb.Invalidate();
+                return wb;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
         public static SoftwareBitmap? ConvertHIconToSoftwareBitmap(nint hIcon)
         {
             if (hIcon == nint.Zero) return null;

@@ -7,12 +7,16 @@ namespace FastExplorer
     public partial class NavigationTabItem
     {
         private readonly object _watcherLock = new();
+        private int _watcherGeneration;
+        private bool _isDisposed;
 
         private void SetupWatcher(string path)
         {
+            int gen = System.Threading.Interlocked.Increment(ref _watcherGeneration);
             DisposeWatcher();
 
-            if (string.IsNullOrEmpty(path) ||
+            if (_isDisposed ||
+                string.IsNullOrEmpty(path) ||
                 path.Equals("ThisPC", StringComparison.OrdinalIgnoreCase) ||
                 path.Equals("Home", StringComparison.OrdinalIgnoreCase) ||
                 RecycleBinService.IsRecycleBinPath(path) ||
@@ -23,28 +27,54 @@ namespace FastExplorer
                 path.StartsWith(@"\\wsl", StringComparison.OrdinalIgnoreCase))
                 return;
 
-            try
+            System.Threading.Tasks.Task.Run(() =>
             {
-                var watcher = new FileSystemWatcher(path)
+                if (_isDisposed || gen != System.Threading.Volatile.Read(ref _watcherGeneration))
                 {
-                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.Attributes,
-                    IncludeSubdirectories = false,
-                    InternalBufferSize = 65536
-                };
+                    return;
+                }
 
-                watcher.Created += OnFolderChanged;
-                watcher.Deleted += OnFolderChanged;
-                watcher.Renamed += OnFolderChanged;
-                watcher.Changed += OnFolderChanged;
-                watcher.Error += OnWatcherError;
-                watcher.EnableRaisingEvents = true;
+                try
+                {
+                    var watcher = new FileSystemWatcher(path)
+                    {
+                        NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.Attributes,
+                        IncludeSubdirectories = false,
+                        InternalBufferSize = 65536
+                    };
 
-                _watcher = watcher;
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"[NavigationTabItem] SetupWatcher error for {path}: {ex.Message}");
-            }
+                    watcher.Created += OnFolderChanged;
+                    watcher.Deleted += OnFolderChanged;
+                    watcher.Renamed += OnFolderChanged;
+                    watcher.Changed += OnFolderChanged;
+                    watcher.Error += OnWatcherError;
+                    watcher.EnableRaisingEvents = true;
+
+                    lock (_watcherLock)
+                    {
+                        if (_isDisposed || gen != System.Threading.Volatile.Read(ref _watcherGeneration))
+                        {
+                            try
+                            {
+                                watcher.EnableRaisingEvents = false;
+                                watcher.Created -= OnFolderChanged;
+                                watcher.Deleted -= OnFolderChanged;
+                                watcher.Renamed -= OnFolderChanged;
+                                watcher.Changed -= OnFolderChanged;
+                                watcher.Error -= OnWatcherError;
+                                watcher.Dispose();
+                            }
+                            catch { }
+                            return;
+                        }
+                        _watcher = watcher;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[NavigationTabItem] SetupWatcher error for {path}: {ex.Message}");
+                }
+            });
         }
 
         private void OnWatcherError(object sender, ErrorEventArgs e)
@@ -91,6 +121,7 @@ namespace FastExplorer
 
         public void DisposeWatcher()
         {
+            FileSystemWatcher? watcherToDispose;
             lock (_watcherLock)
             {
                 if (_debounceTimer != null)
@@ -98,27 +129,30 @@ namespace FastExplorer
                     try { _debounceTimer.Dispose(); } catch { }
                     _debounceTimer = null;
                 }
+                watcherToDispose = _watcher;
+                _watcher = null;
             }
 
-            if (_watcher != null)
+            if (watcherToDispose != null)
             {
                 try
                 {
-                    _watcher.EnableRaisingEvents = false;
-                    _watcher.Created -= OnFolderChanged;
-                    _watcher.Deleted -= OnFolderChanged;
-                    _watcher.Renamed -= OnFolderChanged;
-                    _watcher.Changed -= OnFolderChanged;
-                    _watcher.Error -= OnWatcherError;
-                    _watcher.Dispose();
+                    watcherToDispose.EnableRaisingEvents = false;
+                    watcherToDispose.Created -= OnFolderChanged;
+                    watcherToDispose.Deleted -= OnFolderChanged;
+                    watcherToDispose.Renamed -= OnFolderChanged;
+                    watcherToDispose.Changed -= OnFolderChanged;
+                    watcherToDispose.Error -= OnWatcherError;
+                    watcherToDispose.Dispose();
                 }
                 catch { }
-                _watcher = null;
             }
         }
 
         public void Dispose()
         {
+            _isDisposed = true;
+            System.Threading.Interlocked.Increment(ref _watcherGeneration);
             System.Threading.Interlocked.Increment(ref _loadGeneration);
             CancelSubfolderSearch();
             QuickAccessService.PinnedItemsChanged -= OnQuickAccessPinnedChanged;

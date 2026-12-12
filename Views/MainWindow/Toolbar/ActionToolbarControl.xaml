@@ -9,10 +9,6 @@
 
     <UserControl.Resources>
         <ResourceDictionary>
-            <ResourceDictionary.MergedDictionaries>
-                <ResourceDictionary Source="ms-appx:///Resources/LayoutTemplates.xaml"/>
-            </ResourceDictionary.MergedDictionaries>
-
             <Style TargetType="ToolTip">
                 <Setter Property="Background" Value="{ThemeResource ToolTipBackground}"/>
                 <Setter Property="Foreground" Value="{ThemeResource ToolTipForeground}"/>

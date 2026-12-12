@@ -6,7 +6,14 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$ProjectDir = $PSScriptRoot
+if (-not (Get-Command "cargo" -ErrorAction SilentlyContinue)) {
+    $cargoBin = Join-Path $env:USERPROFILE ".cargo\bin"
+    if (Test-Path (Join-Path $cargoBin "cargo.exe")) {
+        $env:PATH = "$cargoBin;$env:PATH"
+    }
+}
+
+$ProjectDir = Split-Path -Parent $PSScriptRoot
 $CrateDir = "$ProjectDir\Native\fast_archive"
 $Target = if ($Arch -ieq "arm64") { "aarch64-pc-windows-msvc" } else { "x86_64-pc-windows-msvc" }
 $Profile = if ($DebugBuild) { "debug" } else { "release" }
@@ -39,6 +46,8 @@ if (-not (Test-Path $BuiltDll)) {
     exit 1
 }
 
-Copy-Item $BuiltDll "$OutputDir\fast_archive.dll" -Force
-$size = (Get-Item "$OutputDir\fast_archive.dll").Length
-Write-Host "Build SUCCESS: $OutputDir\fast_archive.dll (Size: $([math]::Round($size / 1MB, 2)) MB / $size bytes)" -ForegroundColor Green
+$DestDll = "$OutputDir\fast_archive.dll"
+Copy-Item $BuiltDll $DestDll -Force
+(Get-Item $DestDll).LastWriteTime = Get-Date
+$size = (Get-Item $DestDll).Length
+Write-Host "Build SUCCESS: $DestDll (Size: $([math]::Round($size / 1MB, 2)) MB / $size bytes)" -ForegroundColor Green

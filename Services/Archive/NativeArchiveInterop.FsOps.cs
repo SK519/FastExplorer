@@ -62,14 +62,14 @@ namespace FastExplorer.Services
                 _ = ConsumeNativeString(errPtr);
                 GC.KeepAlive(cb);
 
-                if (code == FA_OK)
+                if (code == FA_OK || code == FA_ERR_CANCELLED)
                 {
                     totalBytes = (long)outB;
                     totalFiles = (long)outF;
                     totalFolders = (long)outD;
                     return true;
                 }
-                return code == FA_ERR_CANCELLED;
+                return false;
             }
             catch (Exception ex)
             {
@@ -170,6 +170,57 @@ namespace FastExplorer.Services
 
             using var reg = ct.Register(() => Volatile.Write(ref *pCancel, 1));
 
+            if (EngineVersion >= 4)
+            {
+                SearchBinaryBatchCallbackDelegate binCb = (dataPtr, dataLen, _) =>
+                {
+                    if (ct.IsCancellationRequested)
+                    {
+                        Volatile.Write(ref *pCancel, 1);
+                        return 1;
+                    }
+                    if (dataPtr != nint.Zero && dataLen >= 4)
+                    {
+                        var span = new ReadOnlySpan<byte>((void*)dataPtr, (int)dataLen);
+                        var batch = DecodeSearchHitsBin(span);
+                        if (batch.Count > 0)
+                        {
+                            onBatch(batch);
+                        }
+                    }
+                    return ct.IsCancellationRequested ? 1 : 0;
+                };
+
+                nint binCbPtr = Marshal.GetFunctionPointerForDelegate(binCb);
+                try
+                {
+                    int code = fa_search_advanced_bin(
+                        optionsJson,
+                        binCbPtr,
+                        nint.Zero,
+                        pCancel,
+                        out nint errPtr);
+                    string? err = ConsumeNativeString(errPtr);
+                    GC.KeepAlive(binCb);
+
+                    if (code != FA_OK && code != FA_ERR_CANCELLED)
+                    {
+                        Debug.WriteLine($"[NativeArchiveInterop.SearchAdvanced(bin)] Failed ({code}): {err}");
+                        return false;
+                    }
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"[NativeArchiveInterop.SearchAdvanced(bin)] Exception: {ex.Message}");
+                    return false;
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(flagMem);
+                }
+            }
+
             SearchBatchCallbackDelegate cb = (jsonPtr, _) =>
             {
                 if (ct.IsCancellationRequested)
@@ -220,6 +271,46 @@ namespace FastExplorer.Services
             {
                 Marshal.FreeHGlobal(flagMem);
             }
+        }
+
+        private static List<NativeSearchHitDto> DecodeSearchHitsBin(ReadOnlySpan<byte> data)
+        {
+            if (data.Length < 4) return new List<NativeSearchHitDto>();
+            int count = (int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(data);
+            var list = new List<NativeSearchHitDto>(Math.Min(count, 4096));
+            int offset = 4;
+
+            for (int i = 0; i < count && offset + 23 <= data.Length; i++)
+            {
+                bool isDir = (data[offset] & 1) != 0;
+                uint attrs = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(offset + 1, 4));
+                long size = (long)System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(data.Slice(offset + 5, 8));
+                long mtime = System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(data.Slice(offset + 13, 8));
+                int nameLen = System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(data.Slice(offset + 21, 2));
+                offset += 23;
+
+                if (offset + nameLen + 2 > data.Length) break;
+                string name = System.Text.Encoding.UTF8.GetString(data.Slice(offset, nameLen));
+                offset += nameLen;
+
+                int pathLen = System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(data.Slice(offset, 2));
+                offset += 2;
+                if (offset + pathLen > data.Length) break;
+                string fullPath = System.Text.Encoding.UTF8.GetString(data.Slice(offset, pathLen));
+                offset += pathLen;
+
+                list.Add(new NativeSearchHitDto
+                {
+                    Name = name,
+                    FullPath = fullPath,
+                    IsDirectory = isDir,
+                    Size = size,
+                    ModifiedUnixSec = mtime,
+                    Attributes = attrs
+                });
+            }
+
+            return list;
         }
     }
 }

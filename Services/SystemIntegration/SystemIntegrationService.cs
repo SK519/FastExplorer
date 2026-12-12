@@ -51,6 +51,7 @@ namespace FastExplorer.Services
                     ConfigService.Current.SystemIntegration.DisableCopilotKey,
                     ConfigService.Current.SystemIntegration.DisableCapsLockKey
                 );
+                UpdateResidentModeRegistry(ConfigService.Current.Startup.ResidentOnBoot);
                 if (ConfigService.Current.SystemIntegration.DisableCapsLockKey)
                 {
                     EnsureCapsLockOff();
@@ -79,6 +80,19 @@ namespace FastExplorer.Services
             catch (Exception ex)
             {
                 Debug.WriteLine($"[SystemIntegration] EnsureCapsLockOff error: {ex.Message}");
+            }
+        }
+
+        public static void UpdateResidentModeRegistry(bool residentOnBoot)
+        {
+            try
+            {
+                using var appKey = Registry.CurrentUser.CreateSubKey(@"Software\FastExplorer");
+                appKey?.SetValue("ResidentOnBoot", residentOnBoot ? 1 : 0, RegistryValueKind.DWord);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[SystemIntegration] UpdateResidentModeRegistry error: {ex.Message}");
             }
         }
 

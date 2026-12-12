@@ -23,6 +23,7 @@ namespace FastExplorer.Services
 
         private static readonly object _pinnedLock = new();
         private static List<QuickAccessFolderItem>? _cachedPinnedFolders;
+        private static int _watchersInitScheduled;
 
         public static void InvalidatePinnedCache()
         {
@@ -32,9 +33,13 @@ namespace FastExplorer.Services
             }
         }
 
-        static QuickAccessService()
+        public static void EnsureWatchersInitializedAsync()
         {
-            InitializeWatchers();
+            if (System.Threading.Interlocked.Exchange(ref _watchersInitScheduled, 1) != 0)
+            {
+                return;
+            }
+            System.Threading.Tasks.Task.Run(InitializeWatchers);
         }
 
         public static void InitializeWatchers()
@@ -143,6 +148,7 @@ namespace FastExplorer.Services
         /// </summary>
         public static List<QuickAccessFolderItem> GetPinnedFolders()
         {
+            EnsureWatchersInitializedAsync();
             lock (_pinnedLock)
             {
                 if (_cachedPinnedFolders != null)

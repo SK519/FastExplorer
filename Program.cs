@@ -34,6 +34,8 @@ namespace FastExplorer
                 return;
             }
 
+            FastExplorer.Helpers.StartupProfiler.Initialize(args);
+
             string[] fullCmdArgs = Environment.GetCommandLineArgs();
 
             using var mutex = new Mutex(true, MutexName, out bool isFirstInstance);
@@ -43,7 +45,10 @@ namespace FastExplorer
                 // 既に起動中のプロセスが存在する場合: Named Pipe で引数を送信して即座に終了
                 try
                 {
-                    AllowSetForegroundWindow(ASFW_ANY);
+                    if (!App.HasExitFlag(fullCmdArgs) && !App.HasBackgroundFlag(fullCmdArgs))
+                    {
+                        AllowSetForegroundWindow(ASFW_ANY);
+                    }
                     using var client = new NamedPipeClientStream(".", PipeName, PipeDirection.Out);
                     client.Connect(500);
                     using var writer = new StreamWriter(client, Encoding.UTF8);
@@ -57,17 +62,84 @@ namespace FastExplorer
                 return;
             }
 
+            if (App.HasExitFlag(fullCmdArgs))
+            {
+                return;
+            }
+
+            // Multicore JIT (2回目以降の起動時 JIT コストをマルチコア並列化で短縮)
+            try
+            {
+                string profileDir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "FastExplorer",
+                    "JitProfile");
+                Directory.CreateDirectory(profileDir);
+                System.Runtime.ProfileOptimization.SetProfileRoot(profileDir);
+                System.Runtime.ProfileOptimization.StartProfile("Startup.profile");
+            }
+            catch
+            {
+            }
+
+            // WinUI 3 初期化の裏で config.json 読込と初期フォルダーの並列プリフェッチを開始
+            StartStartupPrefetch(fullCmdArgs);
+
             // メインインスタンス: Named Pipe サーバーをバックグラウンドでリッスン
             StartPipeServer();
 
             WinRT.ComWrappersSupport.InitializeComWrappers();
 
+            FastExplorer.Helpers.StartupProfiler.Mark("BeforeApplicationStart");
             Microsoft.UI.Xaml.Application.Start((p) =>
             {
                 var context = new Microsoft.UI.Dispatching.DispatcherQueueSynchronizationContext(
                     Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread());
                 System.Threading.SynchronizationContext.SetSynchronizationContext(context);
                 _ = new App();
+            });
+        }
+
+        private static void StartStartupPrefetch(string[] fullCmdArgs)
+        {
+            Task.Run(() =>
+            {
+                try
+                {
+                    var cfg = Services.ConfigService.Current;
+                    if (App.HasBackgroundFlag(fullCmdArgs))
+                    {
+                        return;
+                    }
+                    string? candidatePath = null;
+                    for (int i = 1; i < fullCmdArgs.Length; i++)
+                    {
+                        string clean = fullCmdArgs[i].Trim('"', '\'', ' ');
+                        if (string.IsNullOrEmpty(clean) || clean.StartsWith('-')) continue;
+                        if (clean.Equals("--profile-startup", StringComparison.OrdinalIgnoreCase)) continue;
+                        if (clean.Contains("/select", StringComparison.OrdinalIgnoreCase))
+                        {
+                            candidatePath = null;
+                            break;
+                        }
+                        if (Directory.Exists(clean))
+                        {
+                            candidatePath = clean;
+                        }
+                        break;
+                    }
+
+                    string targetPath = candidatePath ?? cfg.Startup.DefaultPath;
+                    if (!string.IsNullOrWhiteSpace(targetPath) &&
+                        !targetPath.Equals("Home", StringComparison.OrdinalIgnoreCase))
+                    {
+                        NavigationTabItem.PrefetchPathOnStartup(targetPath);
+                    }
+                }
+                catch
+                {
+                    // ignored
+                }
             });
         }
 

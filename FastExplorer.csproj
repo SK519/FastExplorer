@@ -6,8 +6,8 @@
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
     <RootNamespace>FastExplorer</RootNamespace>
-    <Version>2.2.1</Version>
-    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>2.3.0</Version>
+    <ApplicationManifest>Properties\app.manifest</ApplicationManifest>
     <!-- Native AOT は 64bit (x64 / ARM64) に最適化されているため x86 は除外 -->
     <Platforms>x64;ARM64</Platforms>
     <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
@@ -38,7 +38,7 @@
     <SuppressTrimAnalysisWarnings>true</SuppressTrimAnalysisWarnings>
     <NoWarn>$(NoWarn);IL2026;IL2104</NoWarn>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <ApplicationIcon>icon.ico</ApplicationIcon>
+    <ApplicationIcon>Assets\icon.ico</ApplicationIcon>
     <SatelliteResourceLanguages>ja-JP;en-US;ja;en</SatelliteResourceLanguages>
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
     <DebugSymbols Condition="'$(Configuration)' == 'Release'">false</DebugSymbols>
@@ -48,6 +48,16 @@
     <HttpActivityPropagationSupport Condition="'$(Configuration)' == 'Release'">false</HttpActivityPropagationSupport>
     <MetricsSupport Condition="'$(Configuration)' == 'Release'">false</MetricsSupport>
     <XmlResolverIsNetworkingEnabledByDefault Condition="'$(Configuration)' == 'Release'">false</XmlResolverIsNetworkingEnabledByDefault>
+
+    <!-- Visual Studio / MSBuild からの Rust ネイティブ自動ビルド設定 -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);Native\**\target\**</DefaultItemExcludes>
+    <BuildRustNative Condition="'$(BuildRustNative)' == ''">true</BuildRustNative>
+    <BuildRustWatcher Condition="'$(BuildRustWatcher)' == ''">true</BuildRustWatcher>
+    <RustDebugBuild Condition="'$(RustDebugBuild)' == ''">false</RustDebugBuild>
+    <_RustArch Condition="'$(Platform)' == 'ARM64' or '$(Platform)' == 'arm64'">arm64</_RustArch>
+    <_RustArch Condition="'$(_RustArch)' == ''">x64</_RustArch>
+    <_RustArchiveOutput>Native\fast_archive\bin\win-$(_RustArch)\fast_archive.dll</_RustArchiveOutput>
+    <_RustWatcherOutput>Native\fast_watcher\bin\win-$(_RustArch)\FastExplorerWatcher.exe</_RustWatcherOutput>
   </PropertyGroup>
 
 
@@ -97,25 +107,67 @@
   </Target>
 
   <ItemGroup>
-    <Content Include="Assets\SplashScreen.scale-200.png" />
-    <Content Include="Assets\LockScreenLogo.scale-200.png" />
-    <Content Include="Assets\Square150x150Logo.scale-200.png" />
-    <Content Include="Assets\Square44x44Logo.scale-200.png" />
-    <Content Include="Assets\Square44x44Logo.targetsize-24_altform-unplated.png" />
-    <Content Include="Assets\StoreLogo.png" />
-    <Content Include="Assets\Wide310x150Logo.scale-200.png" />
-    <Content Include="icon.ico">
+    <Content Include="Assets\icon.ico">
+      <Link>icon.ico</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>
-    <None Update="config.json">
+    <None Update="Config\config.json">
+      <Link>config.json</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </None>
-    <Content Include="Native\fast_archive\bin\win-$(Platform)\fast_archive.dll" Condition="Exists('Native\fast_archive\bin\win-$(Platform)\fast_archive.dll')">
+    <Content Include="Native\fast_archive\bin\win-$(_RustArch)\fast_archive.dll" Condition="Exists('Native\fast_archive\bin\win-$(_RustArch)\fast_archive.dll')">
       <Link>fast_archive.dll</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
     </Content>
   </ItemGroup>
+
+  <!-- Visual Studio Fast Up-To-Date Check: Rust ソース変更を自動検知して F5 時に再ビルド -->
+  <ItemGroup>
+    <_RustArchiveInputs Include="Native\fast_archive\src\**\*.rs;Native\fast_archive\Cargo.toml;Native\fast_archive\Cargo.lock" />
+    <_RustWatcherInputs Include="Native\fast_watcher\src\**\*.rs;Native\fast_watcher\Cargo.toml;Native\fast_watcher\Cargo.lock" />
+    <UpToDateCheckInput Include="@(_RustArchiveInputs);@(_RustWatcherInputs)" />
+  </ItemGroup>
+
+  <Target Name="BuildRustArchive"
+          BeforeTargets="BeforeBuild"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(BuildingProject)' != 'false' and '$(BuildRustNative)' == 'true'"
+          Inputs="@(_RustArchiveInputs)"
+          Outputs="$(_RustArchiveOutput)">
+    <PropertyGroup>
+      <_RustArchiveDebugArg Condition="'$(RustDebugBuild)' == 'true'"> -DebugBuild</_RustArchiveDebugArg>
+    </PropertyGroup>
+    <Message Importance="high" Text="[Rust] Building fast_archive.dll ($(_RustArch))..." />
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\Build\build_archive.ps1&quot; -Arch $(_RustArch)$(_RustArchiveDebugArg)" />
+  </Target>
+
+  <Target Name="BuildRustWatcher"
+          BeforeTargets="BeforeBuild"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(BuildingProject)' != 'false' and '$(BuildRustNative)' == 'true' and '$(BuildRustWatcher)' == 'true'"
+          Inputs="@(_RustWatcherInputs)"
+          Outputs="$(_RustWatcherOutput)">
+    <PropertyGroup>
+      <_RustWatcherDebugArg Condition="'$(RustDebugBuild)' == 'true'"> -DebugBuild</_RustWatcherDebugArg>
+    </PropertyGroup>
+    <Message Importance="high" Text="[Rust] Building FastExplorerWatcher.exe ($(_RustArch))..." />
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\Build\build_watcher.ps1&quot; -Arch $(_RustArch) -AllowLockedSkip$(_RustWatcherDebugArg)" />
+  </Target>
+
+  <Target Name="CopyRustNativeToOutput"
+          AfterTargets="CopyFilesToOutputDirectory"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(BuildingProject)' != 'false'">
+    <Copy SourceFiles="$(_RustArchiveOutput)"
+          DestinationFolder="$(OutDir)"
+          SkipUnchangedFiles="true"
+          Condition="Exists('$(_RustArchiveOutput)')" />
+    <Copy SourceFiles="$(_RustWatcherOutput)"
+          DestinationFolder="$(OutDir)"
+          SkipUnchangedFiles="true"
+          ContinueOnError="WarnAndContinue"
+          Condition="Exists('$(_RustWatcherOutput)')" />
+  </Target>
 
   <ItemGroup>
     <Manifest Include="$(ApplicationManifest)" />
@@ -153,6 +205,7 @@
   <PropertyGroup>
     <PublishReadyToRun Condition="'$(Configuration)' == 'Debug'">False</PublishReadyToRun>
     <PublishReadyToRun Condition="'$(Configuration)' != 'Debug'">True</PublishReadyToRun>
+    <PublishReadyToRunComposite Condition="'$(Configuration)' != 'Debug'">true</PublishReadyToRunComposite>
     <PublishTrimmed Condition="'$(Configuration)' == 'Debug'">False</PublishTrimmed>
     <PublishTrimmed Condition="'$(Configuration)' != 'Debug'">True</PublishTrimmed>
   </PropertyGroup>

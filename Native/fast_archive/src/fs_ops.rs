@@ -2,15 +2,20 @@ use crate::common::{FA_ERR_CANCELLED, FA_ERR_IO, FA_OK};
 use serde::{Deserialize, Serialize};
 use std::ffi::{c_char, c_void, CString};
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(not(windows))]
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-#[cfg(windows)]
+#[cfg(all(windows, not(windows)))]
 use std::os::windows::fs::MetadataExt;
 
+#[cfg(not(windows))]
 const FILE_ATTRIBUTE_HIDDEN: u32 = 0x0002;
+#[cfg(not(windows))]
 const FILE_ATTRIBUTE_SYSTEM: u32 = 0x0004;
+#[cfg(not(windows))]
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
 
 /// Progress callback for parallel folder size calculation.
@@ -26,6 +31,45 @@ pub type FaFolderSizeCallback = extern "C" fn(
 /// Return non-zero to cancel.
 pub type FaSearchBatchCallback =
     extern "C" fn(batch_json_utf8: *const c_char, user_data: *mut c_void) -> i32;
+
+/// Binary batch streaming callback for parallel search.
+/// Return non-zero to cancel.
+pub type FaSearchBinaryBatchCallback =
+    extern "C" fn(data_ptr: *const u8, data_len: usize, user_data: *mut c_void) -> i32;
+
+#[inline]
+fn clamp_utf8_len(s: &str, max_bytes: usize) -> usize {
+    if s.len() <= max_bytes {
+        return s.len();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    end
+}
+
+/// Encode a slice of `SearchHitDto` into compact little-endian binary format:
+/// `[count: u32]` followed by per-hit:
+/// `[flags: u8 (bit0=is_dir)][attrs: u32][size: u64][mtime: i64][name_len: u16][name_utf8][path_len: u16][path_utf8]`.
+pub fn encode_search_hits_bin(hits: &[SearchHitDto], out: &mut Vec<u8>) {
+    out.clear();
+    out.extend_from_slice(&(hits.len() as u32).to_le_bytes());
+    for h in hits {
+        out.push(if h.d { 1 } else { 0 });
+        out.extend_from_slice(&h.a.to_le_bytes());
+        out.extend_from_slice(&h.s.to_le_bytes());
+        out.extend_from_slice(&h.m.to_le_bytes());
+
+        let n_len = clamp_utf8_len(&h.n, u16::MAX as usize);
+        out.extend_from_slice(&(n_len as u16).to_le_bytes());
+        out.extend_from_slice(&h.n.as_bytes()[..n_len]);
+
+        let p_len = clamp_utf8_len(&h.p, u16::MAX as usize);
+        out.extend_from_slice(&(p_len as u16).to_le_bytes());
+        out.extend_from_slice(&h.p.as_bytes()[..p_len]);
+    }
+}
 
 #[derive(Serialize)]
 pub struct SearchHitDto {
@@ -52,19 +96,14 @@ fn is_cancelled(cancel_flag: usize) -> bool {
     false
 }
 
+#[cfg(not(windows))]
 #[inline]
 fn metadata_attributes(meta: &std::fs::Metadata) -> u32 {
-    #[cfg(windows)]
-    {
-        meta.file_attributes()
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = meta;
-        0
-    }
+    let _ = meta;
+    0
 }
 
+#[cfg(not(windows))]
 #[inline]
 fn metadata_mtime_secs(meta: &std::fs::Metadata) -> i64 {
     meta.modified()
@@ -74,36 +113,63 @@ fn metadata_mtime_secs(meta: &std::fs::Metadata) -> i64 {
         .unwrap_or(0)
 }
 
+#[cfg(not(windows))]
 #[inline]
 fn is_reparse_or_symlink(meta: &std::fs::Metadata) -> bool {
-    if meta.file_type().is_symlink() {
-        return true;
-    }
-    (metadata_attributes(meta) & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+    meta.file_type().is_symlink()
 }
 
 /// Parallel folder size & item count calculation across one or more paths.
-pub fn calc_folder_size(
+/// Returns `Ok((bytes, files, folders))` on completion, or `Err((FA_ERR_CANCELLED, msg, partial_bytes, partial_files, partial_folders))` on cancel.
+pub fn calc_folder_size_with_partial(
     paths: &[String],
     progress_cb: Option<FaFolderSizeCallback>,
     user_data: *mut c_void,
     cancel_flag: *const AtomicI32,
-) -> Result<(u64, u64, u64), (i32, String)> {
+) -> Result<(u64, u64, u64), (i32, String, u64, u64, u64)> {
     let cancel_addr = cancel_flag as usize;
     let user_addr = user_data as usize;
 
     let total_bytes = AtomicU64::new(0);
     let total_files = AtomicU64::new(0);
     let total_folders = AtomicU64::new(0);
-    let mut last_report = Instant::now();
+    let last_report = std::sync::Mutex::new(Instant::now());
 
-    let threads = std::thread::available_parallelism()
-        .map(|n| n.get().clamp(2, 8))
-        .unwrap_or(4);
+    #[cfg(not(windows))]
+    let pool = std::sync::Arc::clone(crate::win_walk::global_fs_pool());
+
+    let report_progress = || -> bool {
+        if is_cancelled(cancel_addr) {
+            return true;
+        }
+        if let Some(cb) = progress_cb {
+            if let Ok(mut guard) = last_report.try_lock() {
+                if guard.elapsed() >= Duration::from_millis(100) {
+                    *guard = Instant::now();
+                    let ret = cb(
+                        total_bytes.load(Ordering::Relaxed),
+                        total_files.load(Ordering::Relaxed),
+                        total_folders.load(Ordering::Relaxed),
+                        user_addr as *mut c_void,
+                    );
+                    if ret != 0 || is_cancelled(cancel_addr) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    };
 
     for raw in paths {
         if is_cancelled(cancel_addr) {
-            return Err((FA_ERR_CANCELLED, "Cancelled".to_string()));
+            return Err((
+                FA_ERR_CANCELLED,
+                "Cancelled".to_string(),
+                total_bytes.load(Ordering::Relaxed),
+                total_files.load(Ordering::Relaxed),
+                total_folders.load(Ordering::Relaxed),
+            ));
         }
 
         let p = Path::new(raw);
@@ -122,57 +188,86 @@ pub fn calc_folder_size(
             continue;
         }
 
-        let walker = jwalk::WalkDir::new(p)
-            .skip_hidden(false)
-            .follow_links(false)
-            .parallelism(jwalk::Parallelism::RayonNewPool(threads))
-            .process_read_dir(move |_depth, _path, _state, children| {
-                if is_cancelled(cancel_addr) {
-                    children.clear();
-                    return;
-                }
-                for child_res in children.iter_mut() {
-                    if let Ok(entry) = child_res {
-                        if entry.file_type().is_dir() {
-                            if let Ok(m) = entry.metadata() {
-                                if is_reparse_or_symlink(&m) {
-                                    entry.read_children_path = None;
+        #[cfg(windows)]
+        {
+            total_folders.fetch_add(1, Ordering::Relaxed);
+            let completed = crate::win_walk::calc_dir_size_parallel(
+                p,
+                cancel_addr,
+                &total_bytes,
+                &total_files,
+                &total_folders,
+                &report_progress,
+            );
+            if !completed {
+                return Err((
+                    FA_ERR_CANCELLED,
+                    "Cancelled".to_string(),
+                    total_bytes.load(Ordering::Relaxed),
+                    total_files.load(Ordering::Relaxed),
+                    total_folders.load(Ordering::Relaxed),
+                ));
+            }
+        }
+
+        #[cfg(not(windows))]
+        {
+            let walker = jwalk::WalkDir::new(p)
+                .skip_hidden(false)
+                .follow_links(false)
+                .parallelism(jwalk::Parallelism::RayonExistingPool {
+                    pool: std::sync::Arc::clone(&pool),
+                    busy_timeout: None,
+                })
+                .process_read_dir(move |_depth, _path, _state, children| {
+                    if is_cancelled(cancel_addr) {
+                        children.clear();
+                        return;
+                    }
+                    for child_res in children.iter_mut() {
+                        if let Ok(entry) = child_res {
+                            if entry.file_type().is_dir() {
+                                if let Ok(m) = entry.metadata() {
+                                    if is_reparse_or_symlink(&m) {
+                                        entry.read_children_path = None;
+                                    }
                                 }
                             }
                         }
                     }
-                }
-            });
+                });
 
-        for entry_res in walker {
-            if is_cancelled(cancel_addr) {
-                return Err((FA_ERR_CANCELLED, "Cancelled".to_string()));
-            }
-            let Ok(entry) = entry_res else {
-                continue;
-            };
-            let ft = entry.file_type();
-            if ft.is_dir() {
-                total_folders.fetch_add(1, Ordering::Relaxed);
-            } else if ft.is_file() {
-                if let Ok(m) = entry.metadata() {
-                    total_bytes.fetch_add(m.len(), Ordering::Relaxed);
-                }
-                total_files.fetch_add(1, Ordering::Relaxed);
-            }
-
-            if let Some(cb) = progress_cb {
-                if last_report.elapsed() >= Duration::from_millis(100) {
-                    last_report = Instant::now();
-                    let ret = cb(
+            for entry_res in walker {
+                if is_cancelled(cancel_addr) {
+                    return Err((
+                        FA_ERR_CANCELLED,
+                        "Cancelled".to_string(),
                         total_bytes.load(Ordering::Relaxed),
                         total_files.load(Ordering::Relaxed),
                         total_folders.load(Ordering::Relaxed),
-                        user_addr as *mut c_void,
-                    );
-                    if ret != 0 || is_cancelled(cancel_addr) {
-                        return Err((FA_ERR_CANCELLED, "Cancelled".to_string()));
+                    ));
+                }
+                let Ok(entry) = entry_res else {
+                    continue;
+                };
+                let ft = entry.file_type();
+                if ft.is_dir() {
+                    total_folders.fetch_add(1, Ordering::Relaxed);
+                } else if ft.is_file() {
+                    if let Ok(m) = entry.metadata() {
+                        total_bytes.fetch_add(m.len(), Ordering::Relaxed);
                     }
+                    total_files.fetch_add(1, Ordering::Relaxed);
+                }
+
+                if report_progress() {
+                    return Err((
+                        FA_ERR_CANCELLED,
+                        "Cancelled".to_string(),
+                        total_bytes.load(Ordering::Relaxed),
+                        total_files.load(Ordering::Relaxed),
+                        total_folders.load(Ordering::Relaxed),
+                    ));
                 }
             }
         }
@@ -187,6 +282,18 @@ pub fn calc_folder_size(
 
     let _ = FA_OK;
     Ok((b, f, d))
+}
+
+/// Parallel folder size & item count calculation across one or more paths.
+#[allow(dead_code)]
+pub fn calc_folder_size(
+    paths: &[String],
+    progress_cb: Option<FaFolderSizeCallback>,
+    user_data: *mut c_void,
+    cancel_flag: *const AtomicI32,
+) -> Result<(u64, u64, u64), (i32, String)> {
+    calc_folder_size_with_partial(paths, progress_cb, user_data, cancel_flag)
+        .map_err(|(code, msg, _, _, _)| (code, msg))
 }
 
 /// Fast case-insensitive match supporting both substring and `*`/`?` wildcards.
@@ -265,11 +372,86 @@ pub fn search_subfolders(
     }
     let is_wildcard = query_lower.contains('*') || query_lower.contains('?');
 
+    let min_depth = if skip_root_direct { 2 } else { 1 };
+
+    #[cfg(windows)]
+    {
+        struct SharedFlush {
+            batch: Vec<SearchHitDto>,
+            last_flush: Instant,
+            cancelled: bool,
+        }
+        let shared = std::sync::Mutex::new(SharedFlush {
+            batch: Vec::with_capacity(64),
+            last_flush: Instant::now(),
+            cancelled: false,
+        });
+
+        crate::win_walk::walk_dir_parallel(
+            root_path,
+            min_depth,
+            None,
+            show_hidden,
+            cancel_addr,
+            &|entry| {
+                if !matches_query(&entry.name, &query_lower, is_wildcard) {
+                    return true;
+                }
+                let hit = SearchHitDto {
+                    n: entry.name.clone(),
+                    p: entry.full_path.to_string_lossy().into_owned(),
+                    d: entry.is_dir,
+                    s: entry.size,
+                    m: entry.mtime_unix,
+                    a: entry.attrs,
+                };
+                if let Ok(mut guard) = shared.lock() {
+                    if guard.cancelled {
+                        return false;
+                    }
+                    guard.batch.push(hit);
+                    if guard.batch.len() >= 40 || guard.last_flush.elapsed() >= Duration::from_millis(80) {
+                        if let Ok(json) = serde_json::to_string(&guard.batch) {
+                            if let Ok(cstr) = CString::new(json) {
+                                let ret = batch_cb(cstr.as_ptr(), user_addr as *mut c_void);
+                                if ret != 0 || is_cancelled(cancel_addr) {
+                                    guard.cancelled = true;
+                                    return false;
+                                }
+                            }
+                        }
+                        guard.batch.clear();
+                        guard.last_flush = Instant::now();
+                    }
+                }
+                true
+            },
+        );
+
+        let Ok(guard) = shared.into_inner() else {
+            return Ok(());
+        };
+        if guard.cancelled || is_cancelled(cancel_addr) {
+            return Err((FA_ERR_CANCELLED, "Cancelled".to_string()));
+        }
+        if !guard.batch.is_empty() {
+            if let Ok(json) = serde_json::to_string(&guard.batch) {
+                if let Ok(cstr) = CString::new(json) {
+                    let ret = batch_cb(cstr.as_ptr(), user_addr as *mut c_void);
+                    if ret != 0 || is_cancelled(cancel_addr) {
+                        return Err((FA_ERR_CANCELLED, "Cancelled".to_string()));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(not(windows))]
+    {
     let threads = std::thread::available_parallelism()
         .map(|n| n.get().clamp(2, 8))
         .unwrap_or(4);
-
-    let min_depth = if skip_root_direct { 2 } else { 1 };
 
     let walker = jwalk::WalkDir::new(root_path)
         .min_depth(min_depth)
@@ -375,6 +557,7 @@ pub fn search_subfolders(
 
     flush(&mut batch, &mut last_flush)?;
     Ok(())
+    }
 }
 
 #[derive(Deserialize)]
@@ -1018,7 +1201,7 @@ fn check_file_content(path: &Path, query: &ParsedQuery, name_ok: bool, max_bytes
         Ok(n) => n,
         Err(_) => return false,
     };
-    if n == 0 || probe[..n].contains(&0) {
+    if n == 0 || memchr::memchr(0, &probe[..n]).is_some() {
         return false;
     }
 
@@ -1034,14 +1217,81 @@ fn check_file_content(path: &Path, query: &ParsedQuery, name_ok: bool, max_bytes
         }
     }
 
+    // Fast SIMD memmem path when all active search terms are ASCII
+    let all_ascii_terms = query.content_terms.iter().all(|t| t.text.is_ascii())
+        && (name_ok
+            || !query.search_content
+            || query
+                .name_terms
+                .iter()
+                .filter(|t| !t.negated)
+                .all(|t| t.text.is_ascii()));
+
+    if all_ascii_terms {
+        if !query.case_sensitive {
+            data.make_ascii_lowercase();
+        }
+        for ct in &query.content_terms {
+            let needle = if query.case_sensitive {
+                ct.text.as_bytes()
+            } else {
+                ct.text_lower.as_bytes()
+            };
+            let hit = memchr::memmem::find(&data, needle).is_some();
+            if if ct.negated { hit } else { !hit } {
+                return false;
+            }
+        }
+        if !name_ok && query.search_content {
+            for nt in &query.name_terms {
+                if nt.negated {
+                    continue;
+                }
+                let needle = if query.case_sensitive {
+                    nt.text.as_bytes()
+                } else {
+                    nt.text_lower.as_bytes()
+                };
+                if memchr::memmem::find(&data, needle).is_none() {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     let text = String::from_utf8_lossy(&data);
     query.matches_content_bytes(&text, name_ok)
 }
 
-/// Advanced parallel search supporting multi-root, AQS-like filters, and optional file content search.
+enum SearchBatchSink {
+    Json(FaSearchBatchCallback),
+    Binary(FaSearchBinaryBatchCallback),
+}
+
+/// Advanced parallel search supporting multi-root, AQS-like filters, and optional file content search (JSON callback).
 pub fn search_advanced(
     opts: &SearchOptionsDto,
     batch_cb: FaSearchBatchCallback,
+    user_data: *mut c_void,
+    cancel_flag: *const AtomicI32,
+) -> Result<(), (i32, String)> {
+    search_advanced_impl(opts, SearchBatchSink::Json(batch_cb), user_data, cancel_flag)
+}
+
+/// Advanced parallel search streaming compact little-endian binary batches.
+pub fn search_advanced_bin(
+    opts: &SearchOptionsDto,
+    batch_cb: FaSearchBinaryBatchCallback,
+    user_data: *mut c_void,
+    cancel_flag: *const AtomicI32,
+) -> Result<(), (i32, String)> {
+    search_advanced_impl(opts, SearchBatchSink::Binary(batch_cb), user_data, cancel_flag)
+}
+
+fn search_advanced_impl(
+    opts: &SearchOptionsDto,
+    sink: SearchBatchSink,
     user_data: *mut c_void,
     cancel_flag: *const AtomicI32,
 ) -> Result<(), (i32, String)> {
@@ -1057,34 +1307,138 @@ pub fn search_advanced(
     } else {
         opts.max_content_bytes
     };
-    let threads = std::thread::available_parallelism()
-        .map(|n| n.get().clamp(2, 8))
-        .unwrap_or(4);
 
     let min_depth = if opts.skip_root_direct { 2 } else { 1 };
+    let max_depth = if opts.include_subfolders { None } else { Some(1usize) };
     let show_hidden = opts.show_hidden;
 
-    let mut batch: Vec<SearchHitDto> = Vec::with_capacity(64);
-    let mut last_flush = Instant::now();
-
-    let flush = |batch: &mut Vec<SearchHitDto>,
-                 last_flush: &mut Instant|
-     -> Result<(), (i32, String)> {
-        if batch.is_empty() {
-            return Ok(());
+    let emit_batch = |hits: &[SearchHitDto], bin_buf: &mut Vec<u8>| -> bool {
+        if hits.is_empty() {
+            return true;
         }
-        if let Ok(json) = serde_json::to_string(batch) {
-            if let Ok(cstr) = CString::new(json) {
-                let ret = batch_cb(cstr.as_ptr(), user_addr as *mut c_void);
+        match sink {
+            SearchBatchSink::Json(cb) => {
+                if let Ok(json) = serde_json::to_string(hits) {
+                    if let Ok(cstr) = CString::new(json) {
+                        let ret = cb(cstr.as_ptr(), user_addr as *mut c_void);
+                        if ret != 0 || is_cancelled(cancel_addr) {
+                            return false;
+                        }
+                    }
+                }
+            }
+            SearchBatchSink::Binary(cb) => {
+                encode_search_hits_bin(hits, bin_buf);
+                let ret = cb(bin_buf.as_ptr(), bin_buf.len(), user_addr as *mut c_void);
                 if ret != 0 || is_cancelled(cancel_addr) {
+                    return false;
+                }
+            }
+        }
+        true
+    };
+
+    #[cfg(windows)]
+    {
+        struct SharedAdvFlush {
+            batch: Vec<SearchHitDto>,
+            bin_buf: Vec<u8>,
+            last_flush: Instant,
+            cancelled: bool,
+        }
+        let shared = std::sync::Mutex::new(SharedAdvFlush {
+            batch: Vec::with_capacity(64),
+            bin_buf: Vec::with_capacity(8192),
+            last_flush: Instant::now(),
+            cancelled: false,
+        });
+
+        for root in &opts.roots {
+            if is_cancelled(cancel_addr) {
+                return Err((FA_ERR_CANCELLED, "Cancelled".to_string()));
+            }
+            let root_path = Path::new(root);
+            if !root_path.is_dir() {
+                continue;
+            }
+
+            crate::win_walk::walk_dir_parallel(
+                root_path,
+                min_depth,
+                max_depth,
+                show_hidden,
+                cancel_addr,
+                &|entry| {
+                    let (meta_ok, need_content) =
+                        parsed.matches_metadata(&entry.name, entry.is_dir, entry.size, entry.mtime_unix);
+                    if !meta_ok && !need_content {
+                        return true;
+                    }
+
+                    if need_content {
+                        if entry.size == 0 || entry.size > max_content_bytes {
+                            return true;
+                        }
+                        if !check_file_content(&entry.full_path, &parsed, meta_ok, max_content_bytes) {
+                            return true;
+                        }
+                    }
+
+                    let hit = SearchHitDto {
+                        n: entry.name.clone(),
+                        p: entry.full_path.to_string_lossy().into_owned(),
+                        d: entry.is_dir,
+                        s: entry.size,
+                        m: entry.mtime_unix,
+                        a: entry.attrs,
+                    };
+
+                    if let Ok(mut guard) = shared.lock() {
+                        if guard.cancelled {
+                            return false;
+                        }
+                        guard.batch.push(hit);
+                        if guard.batch.len() >= 40
+                            || guard.last_flush.elapsed() >= Duration::from_millis(80)
+                        {
+                            let hits = std::mem::take(&mut guard.batch);
+                            if !emit_batch(&hits, &mut guard.bin_buf) {
+                                guard.cancelled = true;
+                                return false;
+                            }
+                            guard.last_flush = Instant::now();
+                        }
+                    }
+                    true
+                },
+            );
+
+            if let Ok(guard) = shared.lock() {
+                if guard.cancelled || is_cancelled(cancel_addr) {
                     return Err((FA_ERR_CANCELLED, "Cancelled".to_string()));
                 }
             }
         }
-        batch.clear();
-        *last_flush = Instant::now();
-        Ok(())
-    };
+
+        let Ok(mut guard) = shared.into_inner() else {
+            return Ok(());
+        };
+        if guard.cancelled || is_cancelled(cancel_addr) {
+            return Err((FA_ERR_CANCELLED, "Cancelled".to_string()));
+        }
+        let hits = std::mem::take(&mut guard.batch);
+        if !emit_batch(&hits, &mut guard.bin_buf) {
+            return Err((FA_ERR_CANCELLED, "Cancelled".to_string()));
+        }
+        return Ok(());
+    }
+
+    #[cfg(not(windows))]
+    {
+    let pool = std::sync::Arc::clone(crate::win_walk::global_fs_pool());
+    let mut batch: Vec<SearchHitDto> = Vec::with_capacity(64);
+    let mut bin_buf: Vec<u8> = Vec::with_capacity(8192);
+    let mut last_flush = Instant::now();
 
     for root in &opts.roots {
         if is_cancelled(cancel_addr) {
@@ -1099,7 +1453,10 @@ pub fn search_advanced(
             .min_depth(min_depth)
             .skip_hidden(false)
             .follow_links(false)
-            .parallelism(jwalk::Parallelism::RayonNewPool(threads));
+            .parallelism(jwalk::Parallelism::RayonExistingPool {
+                pool: std::sync::Arc::clone(&pool),
+                busy_timeout: None,
+            });
 
         if !opts.include_subfolders {
             walker = walker.max_depth(1);
@@ -1188,13 +1545,20 @@ pub fn search_advanced(
             });
 
             if batch.len() >= 40 || last_flush.elapsed() >= Duration::from_millis(100) {
-                flush(&mut batch, &mut last_flush)?;
+                if !emit_batch(&batch, &mut bin_buf) {
+                    return Err((FA_ERR_CANCELLED, "Cancelled".to_string()));
+                }
+                batch.clear();
+                last_flush = Instant::now();
             }
         }
     }
 
-    flush(&mut batch, &mut last_flush)?;
+    if !emit_batch(&batch, &mut bin_buf) {
+        return Err((FA_ERR_CANCELLED, "Cancelled".to_string()));
+    }
     Ok(())
+    }
 }
 
 #[cfg(test)]

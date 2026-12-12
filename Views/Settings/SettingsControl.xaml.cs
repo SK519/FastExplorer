@@ -144,8 +144,9 @@ namespace FastExplorer.Views.Settings
                 if (EditorPathBox != null) EditorPathBox.Text = config.Editor.Path ?? "";
                 if (TerminalPathBox != null) TerminalPathBox.Text = config.Terminal.Path ?? "";
 
-                // キャッシュ
+                // キャッシュ・常駐
                 if (MaxCacheMemoryBox != null) MaxCacheMemoryBox.Value = config.Cache.MaxMemoryMB;
+                if (ToggleResidentOnBoot != null) ToggleResidentOnBoot.IsOn = config.Startup.ResidentOnBoot;
 
                 // アップデート情報
                 UpdateUpdateSectionUI();
