@@ -344,16 +344,21 @@ fn get_fast_explorer_exe_path() -> Option<PathBuf> {
 
     let mut found: Option<PathBuf> = None;
 
-    // 1. Same directory as FastExplorerWatcher.exe
+    // 1. lib\FastExplorer.exe or same directory as FastExplorerWatcher.exe
     unsafe {
         let mut buf = [0u16; 1024];
         let len = GetModuleFileNameW(None, &mut buf) as usize;
         if len > 0 && len < buf.len() {
             let self_path = PathBuf::from(String::from_utf16_lossy(&buf[..len]));
             if let Some(dir) = self_path.parent() {
-                let candidate = dir.join("FastExplorer.exe");
-                if candidate.is_file() {
-                    found = Some(candidate);
+                let lib_candidate = dir.join("lib").join("FastExplorer.exe");
+                if lib_candidate.is_file() {
+                    found = Some(lib_candidate);
+                } else {
+                    let candidate = dir.join("FastExplorer.exe");
+                    if candidate.is_file() {
+                        found = Some(candidate);
+                    }
                 }
             }
         }
@@ -382,14 +387,20 @@ fn get_fast_explorer_exe_path() -> Option<PathBuf> {
             .or_else(|| try_get_exe_from_registry(HKEY_LOCAL_MACHINE, app_paths, PCWSTR::null()));
     }
 
-    // 4. Program Files\FastExplorer\FastExplorer.exe
+    // 4. Program Files\FastExplorer\lib\FastExplorer.exe or Program Files\FastExplorer\FastExplorer.exe
     if found.is_none() {
         unsafe {
             if let Ok(pwstr) = SHGetKnownFolderPath(&FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, None) {
                 if let Ok(pf) = pwstr.to_string() {
-                    let candidate = PathBuf::from(pf).join("FastExplorer").join("FastExplorer.exe");
-                    if candidate.is_file() {
-                        found = Some(candidate);
+                    let base = PathBuf::from(pf).join("FastExplorer");
+                    let lib_candidate = base.join("lib").join("FastExplorer.exe");
+                    if lib_candidate.is_file() {
+                        found = Some(lib_candidate);
+                    } else {
+                        let candidate = base.join("FastExplorer.exe");
+                        if candidate.is_file() {
+                            found = Some(candidate);
+                        }
                     }
                 }
                 CoTaskMemFree(Some(pwstr.0 as *const _));

@@ -5,8 +5,9 @@ param(
     [switch]$Release,               # GitHub Releases に自動アップロード
     [string]$Notes = "",            # リリースノート (説明文)
     [string]$Title = "",            # リリースタイトル (省略時は "FastExplorer vX.X.X")
-    [switch]$Draft,                 # 下書き (Draft) として作成
-    [switch]$Prerelease             # プレリリースとして作成
+    [switch]$Draft,                 # 下書き (Draft)として作成
+    [switch]$Prerelease,            # プレリリースとして作成
+    [switch]$SkipInstaller          # publish レイアウト作成のみ行い Inno Setup コンパイルをスキップ
 )
 
 $ErrorActionPreference = "Stop"
@@ -29,26 +30,21 @@ if (Test-Path $distDir) {
     New-Item -ItemType Directory -Path $distDir -Force | Out-Null
 }
 
+$publishDir = "$ProjectDir\bin\Release\net10.0-windows10.0.19041.0\win-$Arch\publish"
+if (Test-Path $publishDir) {
+    Write-Host "0.5. Cleaning previous publish output..." -ForegroundColor DarkGray
+    Remove-Item -Path $publishDir -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 Write-Host "1. Publishing Release build for win-$Arch (Version: $CleanVersion)..." -ForegroundColor Cyan
 
-# Publish specified architecture with version metadata (Rust is built explicitly in steps 1.4 and 1.5)
+# Publish specified architecture with version metadata (Rust is built explicitly in steps 1.4-1.6)
 dotnet publish -c Release -r "win-$Arch" /p:Platform=$Arch /p:BuildRustNative=false --self-contained true /p:PublishReadyToRun=true /p:Version=$CleanVersion /p:AssemblyVersion=$CleanVersion /p:FileVersion=$CleanVersion /p:InformationalVersion=$CleanVersion
-
-# Copy icon.ico to publish directory
-Copy-Item "$ProjectDir\Assets\icon.ico" "bin\Release\net10.0-windows10.0.19041.0\win-$Arch\publish\" -Force
-
-# Build Rust fast_archive.dll and copy to publish directory
-Write-Host "`n1.4. Building Rust fast_archive.dll..." -ForegroundColor Cyan
-& "$ProjectDir\Build\build_archive.ps1" -Arch $Arch
-Copy-Item "$ProjectDir\Native\fast_archive\bin\win-$Arch\fast_archive.dll" "bin\Release\net10.0-windows10.0.19041.0\win-$Arch\publish\" -Force
-
-# Build Rust FastExplorerWatcher.exe and copy to publish directory
-Write-Host "`n1.5. Building Rust FastExplorerWatcher..." -ForegroundColor Cyan
-& "$ProjectDir\Build\build_watcher.ps1" -Arch $Arch
-Copy-Item "$ProjectDir\Native\fast_watcher\bin\win-$Arch\FastExplorerWatcher.exe" "bin\Release\net10.0-windows10.0.19041.0\win-$Arch\publish\" -Force
+if ($LASTEXITCODE -ne 0) {
+    throw "dotnet publish failed with exit code $LASTEXITCODE"
+}
 
 # Clean up unnecessary language folders and unused files from publish directory
-$publishDir = "$ProjectDir\bin\Release\net10.0-windows10.0.19041.0\win-$Arch\publish"
 $allowedDirs = @("Assets", "ja-JP", "ja", "en-us", "en-US", "en")
 if (Test-Path $publishDir) {
     Get-ChildItem -Directory -Path $publishDir | ForEach-Object {
@@ -62,6 +58,44 @@ if (Test-Path $publishDir) {
     Get-ChildItem -Path $publishDir -File -Filter "Microsoft.Windows.Internal.AI.*" -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
     Get-ChildItem -Path $publishDir -File -Filter "mscordac*" -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
     Get-ChildItem -Path $publishDir -File -Filter "mscordbi*" -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+}
+
+# Consolidate all runtime DLLs, .pri, and apphost into lib\
+Write-Host "`n1.3. Organizing runtime & DLLs into lib\..." -ForegroundColor Cyan
+$libDir = "$publishDir\lib"
+New-Item -ItemType Directory -Path $libDir -Force | Out-Null
+$rootKeepNames = @("lib", "config.json", "icon.ico", "FastExplorerWatcher.exe")
+Get-ChildItem -Path $publishDir -Force | ForEach-Object {
+    if ($rootKeepNames -notcontains $_.Name) {
+        Move-Item -Path $_.FullName -Destination $libDir -Force
+    }
+}
+
+# Copy icon.ico to publish root
+Copy-Item "$ProjectDir\Assets\icon.ico" "$publishDir\icon.ico" -Force
+
+# Build Rust fast_archive.dll and copy to lib\
+Write-Host "`n1.4. Building Rust fast_archive.dll..." -ForegroundColor Cyan
+& "$ProjectDir\Build\build_archive.ps1" -Arch $Arch
+Copy-Item "$ProjectDir\Native\fast_archive\bin\win-$Arch\fast_archive.dll" "$libDir\fast_archive.dll" -Force
+
+# Build Rust FastExplorerWatcher.exe and copy to publish root
+Write-Host "`n1.5. Building Rust FastExplorerWatcher..." -ForegroundColor Cyan
+& "$ProjectDir\Build\build_watcher.ps1" -Arch $Arch
+Copy-Item "$ProjectDir\Native\fast_watcher\bin\win-$Arch\FastExplorerWatcher.exe" "$publishDir\FastExplorerWatcher.exe" -Force
+
+# Build Rust Root Launcher FastExplorer.exe and copy to publish root
+Write-Host "`n1.6. Building Rust Root Launcher FastExplorer.exe..." -ForegroundColor Cyan
+& "$ProjectDir\Build\build_launcher.ps1" -Arch $Arch -Version $CleanVersion
+Copy-Item "$ProjectDir\Native\fast_launcher\bin\win-$Arch\FastExplorer.exe" "$publishDir\FastExplorer.exe" -Force
+
+if ($SkipInstaller) {
+    $rootCount = (Get-ChildItem -Path $publishDir -Force).Count
+    $libCount = (Get-ChildItem -Path $libDir -Force).Count
+    Write-Host "`nPublish layout ready (-SkipInstaller):" -ForegroundColor Green
+    Write-Host "  Root ($publishDir): $rootCount items" -ForegroundColor Green
+    Write-Host "  Lib  ($libDir): $libCount items" -ForegroundColor Green
+    exit 0
 }
 
 # Locate Inno Setup Compiler dynamically

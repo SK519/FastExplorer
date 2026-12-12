@@ -82,13 +82,13 @@ namespace FastExplorer
             {
             }
 
-            // WinUI 3 初期化の裏で config.json 読込と初期フォルダーの並列プリフェッチを開始
+            WinRT.ComWrappersSupport.InitializeComWrappers();
+
+            // WinUI 3 初期化の裏で config.json 読込・初期フォルダー・壁紙の並列プリフェッチを開始
             StartStartupPrefetch(fullCmdArgs);
 
             // メインインスタンス: Named Pipe サーバーをバックグラウンドでリッスン
             StartPipeServer();
-
-            WinRT.ComWrappersSupport.InitializeComWrappers();
 
             FastExplorer.Helpers.StartupProfiler.Mark("BeforeApplicationStart");
             Microsoft.UI.Xaml.Application.Start((p) =>
@@ -111,6 +111,7 @@ namespace FastExplorer
                     {
                         return;
                     }
+                    Services.WallpaperService.StartStartupPrefetch(cfg.Ui);
                     string? candidatePath = null;
                     for (int i = 1; i < fullCmdArgs.Length; i++)
                     {

@@ -169,12 +169,33 @@ begin
   Exec('cmd.exe', '/c start explorer.exe', '', SW_HIDE, ewNoWait, ResultCode);
 end;
 
+procedure DeleteRootMatchingFiles(const AppDir, Pattern: String);
+var
+  FindRec: TFindRec;
+  FilePath: String;
+begin
+  if FindFirst(AppDir + '\' + Pattern, FindRec) then
+  begin
+    try
+      repeat
+        if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0 then
+        begin
+          FilePath := AppDir + '\' + FindRec.Name;
+          DeleteFile(FilePath);
+        end;
+      until not FindNext(FindRec);
+    finally
+      FindClose(FindRec);
+    end;
+  end;
+end;
+
 procedure CleanLegacyAppFolders();
 var
   FindRec: TFindRec;
   AppDir, SubDirName, FullSubPath: String;
 begin
-  // {app} 配下の不要な非対応言語フォルダー（af-ZA, ar-SA等）を削除
+  // {app} 直下は lib\ のみ残し、旧バージョンのルート展開フォルダー・DLL・ランタイム残骸を整理
   AppDir := ExpandConstant('{app}');
   if (AppDir <> '') and DirExists(AppDir) then
   begin
@@ -186,11 +207,7 @@ begin
              (FindRec.Name <> '.') and (FindRec.Name <> '..') then
           begin
             SubDirName := Lowercase(FindRec.Name);
-            if (SubDirName <> 'assets') and
-               (SubDirName <> 'ja-jp') and
-               (SubDirName <> 'ja') and
-               (SubDirName <> 'en-us') and
-               (SubDirName <> 'en') then
+            if SubDirName <> 'lib' then
             begin
               FullSubPath := AppDir + '\' + FindRec.Name;
               DelTree(FullSubPath, True, True, True);
@@ -201,6 +218,15 @@ begin
         FindClose(FindRec);
       end;
     end;
+
+    DeleteRootMatchingFiles(AppDir, '*.dll');
+    DeleteRootMatchingFiles(AppDir, '*.pri');
+    DeleteRootMatchingFiles(AppDir, '*.pdb');
+    DeleteRootMatchingFiles(AppDir, '*.winmd');
+    if FileExists(AppDir + '\FastExplorer.deps.json') then DeleteFile(AppDir + '\FastExplorer.deps.json');
+    if FileExists(AppDir + '\FastExplorer.runtimeconfig.json') then DeleteFile(AppDir + '\FastExplorer.runtimeconfig.json');
+    if FileExists(AppDir + '\workloads.json') then DeleteFile(AppDir + '\workloads.json');
+    if FileExists(AppDir + '\RestartAgent.exe') then DeleteFile(AppDir + '\RestartAgent.exe');
   end;
 end;
 

@@ -18,6 +18,11 @@ namespace FastExplorer.Services
             AppDomain.CurrentDomain.BaseDirectory,
             "config.json");
 
+        private static readonly string ParentDirConfigPath = Path.GetFullPath(Path.Combine(
+            AppDomain.CurrentDomain.BaseDirectory,
+            "..",
+            "config.json"));
+
         private static readonly object _lock = new();
         private static AppConfig? _current;
 
@@ -50,6 +55,11 @@ namespace FastExplorer.Services
                     else if (File.Exists(BaseDirConfigPath))
                     {
                         string json = File.ReadAllText(BaseDirConfigPath);
+                        _current = JsonSerializer.Deserialize(json, AppConfigJsonContext.Default.AppConfig);
+                    }
+                    else if (File.Exists(ParentDirConfigPath))
+                    {
+                        string json = File.ReadAllText(ParentDirConfigPath);
                         _current = JsonSerializer.Deserialize(json, AppConfigJsonContext.Default.AppConfig);
                     }
                 }

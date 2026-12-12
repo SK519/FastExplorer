@@ -68,6 +68,9 @@ namespace FastExplorer.Services
             string path = Path.Combine(baseDir, "FastExplorerWatcher.exe");
             if (File.Exists(path)) return path;
 
+            string parentPath = Path.GetFullPath(Path.Combine(baseDir, "..", "FastExplorerWatcher.exe"));
+            if (File.Exists(parentPath)) return parentPath;
+
             string archDir = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "win-arm64" : "win-x64";
             string devPath = Path.Combine(baseDir, "..", "..", "..", "Native", "fast_watcher", "bin", archDir, "FastExplorerWatcher.exe");
             if (File.Exists(devPath)) return Path.GetFullPath(devPath);

@@ -98,10 +98,18 @@ namespace FastExplorer.Core
         public const int SW_RESTORE = 9;
         public const int SW_SHOW = 5;
         public const int SW_SHOWDEFAULT = 10;
+        public const int SM_CXSCREEN = 0;
+        public const uint WM_POWERBROADCAST = 0x0218;
+        public const nuint PBT_APMSUSPEND = 0x0004;
+        public const nuint PBT_APMRESUMESUSPEND = 0x0007;
+        public const nuint PBT_APMRESUMEAUTOMATIC = 0x0012;
         public static readonly nint HWND_TOP = nint.Zero;
         public static readonly nint HWND_TOPMOST = (nint)(-1);
         public static readonly nint HWND_NOTOPMOST = (nint)(-2);
         public const uint SWP_SHOWWINDOW = 0x0040;
+
+        [LibraryImport("user32.dll")]
+        public static partial int GetSystemMetrics(int nIndex);
 
         /// <summary>
         /// Windows 10/11 のフォアグラウンド制限を突破し、確実にウィンドウを最前面にアクティブ化する

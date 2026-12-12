@@ -22,8 +22,17 @@ namespace FastExplorer.Services
         public event Action? NetworkLocationChanged;
 
         private readonly object _debounceLock = new();
+        private readonly object _cacheLock = new();
         private Timer? _debounceTimer;
         private bool _isMonitoring;
+        private long _networkGeneration;
+        private string? _cachedConfigKey;
+        private bool _hasCachedResult;
+        private bool _cachedIsAtHome;
+        private long _cachedGeneration;
+        private Task<bool>? _inFlightCheckTask;
+        private string? _inFlightConfigKey;
+        private long _inFlightGeneration;
 
         private NetworkLocationService() { }
 
@@ -37,6 +46,12 @@ namespace FastExplorer.Services
 
         private void OnNetworkChanged(object? sender, EventArgs e)
         {
+            InvalidateCache();
+            ScheduleNetworkLocationChanged();
+        }
+
+        private void ScheduleNetworkLocationChanged()
+        {
             lock (_debounceLock)
             {
                 _debounceTimer?.Dispose();
@@ -45,6 +60,130 @@ namespace FastExplorer.Services
                     NetworkLocationChanged?.Invoke();
                 }, null, 800, Timeout.Infinite);
             }
+        }
+
+        public void InvalidateCache()
+        {
+            lock (_cacheLock)
+            {
+                _networkGeneration++;
+                _hasCachedResult = false;
+                _cachedConfigKey = null;
+                _inFlightCheckTask = null;
+                _inFlightConfigKey = null;
+            }
+        }
+
+        public void NotifyPowerSuspend()
+        {
+            InvalidateCache();
+        }
+
+        public void NotifyPowerResume()
+        {
+            InvalidateCache();
+            ScheduleNetworkLocationChanged();
+        }
+
+        private static string ComputeConfigKey(IReadOnlyCollection<string> homeSsids, IReadOnlyCollection<string> homeMacs)
+        {
+            var ssids = homeSsids
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .Select(s => s.Trim())
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy(s => s, StringComparer.Ordinal);
+            var macs = homeMacs
+                .Where(m => !string.IsNullOrWhiteSpace(m))
+                .Select(NormalizeMac)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(m => m, StringComparer.OrdinalIgnoreCase);
+            return $"{string.Join('\u001F', ssids)}|{string.Join('\u001F', macs)}";
+        }
+
+        public bool TryGetCachedIsAtHome(
+            IReadOnlyCollection<string> homeSsids,
+            IReadOnlyCollection<string> homeMacs,
+            out bool isAtHome)
+        {
+            string key = ComputeConfigKey(homeSsids, homeMacs);
+            lock (_cacheLock)
+            {
+                if (_hasCachedResult &&
+                    _cachedGeneration == _networkGeneration &&
+                    string.Equals(_cachedConfigKey, key, StringComparison.Ordinal))
+                {
+                    isAtHome = _cachedIsAtHome;
+                    return true;
+                }
+            }
+            isAtHome = false;
+            return false;
+        }
+
+        public Task<bool> GetOrStartIsAtHomeAsync(
+            IReadOnlyCollection<string> homeSsids,
+            IReadOnlyCollection<string> homeMacs,
+            int maxRetries = 10,
+            CancellationToken cancellationToken = default)
+        {
+            string key = ComputeConfigKey(homeSsids, homeMacs);
+            Task<bool> sharedTask = null!;
+
+            lock (_cacheLock)
+            {
+                if (_hasCachedResult &&
+                    _cachedGeneration == _networkGeneration &&
+                    string.Equals(_cachedConfigKey, key, StringComparison.Ordinal))
+                {
+                    return Task.FromResult(_cachedIsAtHome);
+                }
+
+                if (_inFlightCheckTask != null &&
+                    !_inFlightCheckTask.IsCompleted &&
+                    _inFlightGeneration == _networkGeneration &&
+                    string.Equals(_inFlightConfigKey, key, StringComparison.Ordinal))
+                {
+                    sharedTask = _inFlightCheckTask;
+                }
+                else
+                {
+                    long generation = _networkGeneration;
+                    var ssidsSnapshot = homeSsids.ToArray();
+                    var macsSnapshot = homeMacs.ToArray();
+
+                    sharedTask = Task.Run(async () =>
+                    {
+                        bool result = await IsAtHomeAsync(ssidsSnapshot, macsSnapshot, maxRetries, CancellationToken.None)
+                            .ConfigureAwait(false);
+                        lock (_cacheLock)
+                        {
+                            if (_networkGeneration == generation)
+                            {
+                                _cachedConfigKey = key;
+                                _cachedIsAtHome = result;
+                                _cachedGeneration = generation;
+                                _hasCachedResult = true;
+                            }
+                            if (ReferenceEquals(_inFlightCheckTask, sharedTask))
+                            {
+                                _inFlightCheckTask = null;
+                                _inFlightConfigKey = null;
+                            }
+                        }
+                        return result;
+                    });
+
+                    _inFlightCheckTask = sharedTask;
+                    _inFlightConfigKey = key;
+                    _inFlightGeneration = generation;
+                }
+            }
+
+            if (cancellationToken.CanBeCanceled && !sharedTask.IsCompleted)
+            {
+                return sharedTask.WaitAsync(cancellationToken);
+            }
+            return sharedTask;
         }
 
         public static string NormalizeMac(string mac)
@@ -190,6 +329,11 @@ namespace FastExplorer.Services
             var macSet = new HashSet<string>(
                 homeMacs.Where(m => !string.IsNullOrWhiteSpace(m)).Select(NormalizeMac),
                 StringComparer.OrdinalIgnoreCase);
+
+            if (ssidSet.Count == 0 && macSet.Count == 0)
+            {
+                return false;
+            }
 
             for (int attempt = 1; attempt <= maxRetries; attempt++)
             {

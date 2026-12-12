@@ -195,7 +195,8 @@ namespace FastExplorer
                     string iconPath = System.IO.Path.Combine(baseDir, "icon.ico");
                     if (!System.IO.File.Exists(iconPath))
                     {
-                        iconPath = System.IO.Path.GetFullPath("icon.ico");
+                        string parentIcon = System.IO.Path.GetFullPath(System.IO.Path.Combine(baseDir, "..", "icon.ico"));
+                        iconPath = System.IO.File.Exists(parentIcon) ? parentIcon : System.IO.Path.GetFullPath("icon.ico");
                     }
                     _cachedIconPath = System.IO.File.Exists(iconPath) ? iconPath : string.Empty;
 
@@ -379,6 +380,11 @@ namespace FastExplorer
                 CreateNewTab(ConfigService.Current.Startup.DefaultPath, null);
             }
 
+            if (wasHidden && !string.IsNullOrWhiteSpace(ConfigService.Current.Ui.BackgroundImagePath))
+            {
+                ApplyWallpaper(preferSyncDiskCache: true);
+            }
+
             AppWindow.Show();
             Activate();
             Win32Interop.ForceForegroundWindow(WindowHandle);
@@ -394,10 +400,6 @@ namespace FastExplorer
                         Win32Interop.ResetNonClientCaptionHover(WindowHandle);
                     }
                 });
-                if (!string.IsNullOrWhiteSpace(ConfigService.Current.Ui.BackgroundImagePath))
-                {
-                    ApplyWallpaper();
-                }
                 RefreshSidebar();
             }
         }
@@ -684,6 +686,24 @@ namespace FastExplorer
                         CreateNewTab(ConfigService.Current.Startup.DefaultPath);
                     });
                     return (nint)1;
+                }
+            }
+            else if (uMsg == Win32Interop.WM_POWERBROADCAST)
+            {
+                if (wParam == Win32Interop.PBT_APMSUSPEND)
+                {
+                    NetworkLocationService.Instance.NotifyPowerSuspend();
+                    if (ConfigService.Current.Ui.DisableWallpaperOutsideHome)
+                    {
+                        this.DispatcherQueue.TryEnqueue(() =>
+                        {
+                            ClearWallpaperVisuals(clearStaticCache: false);
+                        });
+                    }
+                }
+                else if (wParam == Win32Interop.PBT_APMRESUMEAUTOMATIC || wParam == Win32Interop.PBT_APMRESUMESUSPEND)
+                {
+                    NetworkLocationService.Instance.NotifyPowerResume();
                 }
             }
 

@@ -61,6 +61,10 @@ namespace FastExplorer.Views.Properties
                     }
 
                     string iconPath = System.IO.Path.Combine(AppContext.BaseDirectory, "icon.ico");
+                    if (!System.IO.File.Exists(iconPath))
+                    {
+                        iconPath = System.IO.Path.GetFullPath(System.IO.Path.Combine(AppContext.BaseDirectory, "..", "icon.ico"));
+                    }
                     if (System.IO.File.Exists(iconPath))
                     {
                         AppWindow.SetIcon(iconPath);

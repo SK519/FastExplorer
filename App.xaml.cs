@@ -255,11 +255,14 @@ namespace FastExplorer
                     return true;
                 }
 
-                // 4. 自身のインストールディレクトリ直下の FastExplorer.exe / FastExplorer.dll と完全一致する場合
+                // 4. 自身のインストールディレクトリ直下または親ディレクトリの FastExplorer.exe / FastExplorer.dll と完全一致する場合
                 string baseDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
                 string ownExe = Path.Combine(baseDir, "FastExplorer.exe");
                 string ownDll = Path.Combine(baseDir, "FastExplorer.dll");
-                if (clean.Equals(ownExe, StringComparison.OrdinalIgnoreCase) || clean.Equals(ownDll, StringComparison.OrdinalIgnoreCase))
+                string rootExe = Path.GetFullPath(Path.Combine(baseDir, "..", "FastExplorer.exe"));
+                if (clean.Equals(ownExe, StringComparison.OrdinalIgnoreCase) ||
+                    clean.Equals(ownDll, StringComparison.OrdinalIgnoreCase) ||
+                    clean.Equals(rootExe, StringComparison.OrdinalIgnoreCase))
                 {
                     return true;
                 }

@@ -11,13 +11,22 @@ namespace FastExplorer.Services
     {
         private static string GetCurrentExecutablePath()
         {
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\', '/');
+            if (string.Equals(Path.GetFileName(baseDir), "lib", StringComparison.OrdinalIgnoreCase))
+            {
+                string rootExe = Path.GetFullPath(Path.Combine(baseDir, "..", "FastExplorer.exe"));
+                if (File.Exists(rootExe))
+                {
+                    return rootExe;
+                }
+            }
+
             string? procPath = Environment.ProcessPath;
             if (!string.IsNullOrEmpty(procPath) && File.Exists(procPath))
             {
                 return procPath;
             }
 
-            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
             string exePath = Path.Combine(baseDir, "FastExplorer.exe");
             if (File.Exists(exePath))
             {
@@ -201,7 +210,7 @@ namespace FastExplorer.Services
                         using (var appPathKey = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\App Paths\FastExplorer.exe"))
                         {
                             appPathKey?.SetValue(null, exePath);
-                            appPathKey?.SetValue("Path", AppDomain.CurrentDomain.BaseDirectory);
+                            appPathKey?.SetValue("Path", Path.GetDirectoryName(exePath) ?? AppDomain.CurrentDomain.BaseDirectory);
                         }
                     }
                     else

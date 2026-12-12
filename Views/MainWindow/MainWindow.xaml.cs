@@ -104,6 +104,11 @@ namespace FastExplorer
             _lastActivatedRefreshTimestamp = System.Diagnostics.Stopwatch.GetTimestamp();
             _isInitialized = true;
 
+            if (!startHidden && !string.IsNullOrWhiteSpace(ConfigService.Current.Ui.BackgroundImagePath))
+            {
+                ApplyWallpaper(isStartup: true);
+            }
+
             FastExplorer.Helpers.StartupProfiler.Mark("MainWindow.Ctor.Done");
 
             // ウィンドウアイコン・サブクラス化・ホットキー・サイドバー詳細・壁紙等は初回フレーム描画後に実行
@@ -140,9 +145,9 @@ namespace FastExplorer
                 Task.Run(() => NetworkLocationService.Instance.StartMonitoring());
             }
 
-            if (!IsHiddenInBackground && !string.IsNullOrWhiteSpace(ConfigService.Current.Ui.BackgroundImagePath))
+            if (IsHiddenInBackground && !string.IsNullOrWhiteSpace(ConfigService.Current.Ui.BackgroundImagePath))
             {
-                ApplyWallpaper();
+                WallpaperService.EnsureBackgroundWarmup(ConfigService.Current.Ui);
             }
 
             QuickAccessService.EnsureWatchersInitializedAsync();
