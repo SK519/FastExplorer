@@ -223,10 +223,12 @@ begin
     DeleteRootMatchingFiles(AppDir, '*.pri');
     DeleteRootMatchingFiles(AppDir, '*.pdb');
     DeleteRootMatchingFiles(AppDir, '*.winmd');
+    DeleteRootMatchingFiles(AppDir, 'workloads.*.json');
     if FileExists(AppDir + '\FastExplorer.deps.json') then DeleteFile(AppDir + '\FastExplorer.deps.json');
     if FileExists(AppDir + '\FastExplorer.runtimeconfig.json') then DeleteFile(AppDir + '\FastExplorer.runtimeconfig.json');
     if FileExists(AppDir + '\workloads.json') then DeleteFile(AppDir + '\workloads.json');
     if FileExists(AppDir + '\RestartAgent.exe') then DeleteFile(AppDir + '\RestartAgent.exe');
+    if FileExists(AppDir + '\createdump.exe') then DeleteFile(AppDir + '\createdump.exe');
   end;
 end;
 

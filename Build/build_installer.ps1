@@ -53,7 +53,7 @@ if (Test-Path $publishDir) {
         }
     }
     # 不要な PDB / winmd / AI / 診断ファイルの一掃
-    Get-ChildItem -Path $publishDir -File -Include "*.pdb", "*.winmd", "onnxruntime.dll", "DirectML.dll", "NPUDetect.dll", "WinUIEdit.dll", "PerceptiveStreaming.dll", "workloads.*.json", "Microsoft.Windows.Widgets.dll", "Microsoft.UI.Xaml.Phone.dll", "Microsoft.Web.WebView2.Core.dll", "WebView2Loader.dll", "Microsoft.DiaSymReader.Native.amd64.dll", "clrgcexp.dll", "createdump.exe" -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    Get-ChildItem -Path $publishDir -File -Include "*.pdb", "*.winmd", "onnxruntime.dll", "DirectML.dll", "NPUDetect.dll", "PerceptiveStreaming.dll", "workloads.*.json", "Microsoft.Windows.Widgets.dll", "Microsoft.UI.Xaml.Phone.dll", "Microsoft.Web.WebView2.Core.dll", "WebView2Loader.dll", "Microsoft.DiaSymReader.Native.amd64.dll", "clrgcexp.dll", "createdump.exe" -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
     Get-ChildItem -Path $publishDir -File -Filter "Microsoft.Windows.AI.*" -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
     Get-ChildItem -Path $publishDir -File -Filter "Microsoft.Windows.Internal.AI.*" -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
     Get-ChildItem -Path $publishDir -File -Filter "mscordac*" -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue

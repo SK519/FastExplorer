@@ -90,10 +90,9 @@
                    $([System.String]::Copy('%(FileName)').StartsWith('Microsoft.Windows.Internal.AI.')) or
                    $([System.String]::Copy('%(FileName)').StartsWith('workloads.'))" />
 
-      <!-- Windows App SDK の未使用機能 (Widgets / RichEdit / Phone / WebView2 / 診断) -->
+      <!-- Windows App SDK の未使用機能 (Widgets / Phone / WebView2 / 診断) -->
       <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)"
         Condition="'%(FileName)' == 'Microsoft.Windows.Widgets' or
-                   '%(FileName)' == 'WinUIEdit' or
                    '%(FileName)' == 'PerceptiveStreaming' or
                    '%(FileName)' == 'Microsoft.UI.Xaml.Phone' or
                    '%(FileName)' == 'Microsoft.Web.WebView2.Core' or
