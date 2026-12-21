@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using FastExplorer.Models;
 using FastExplorer.Services;
 using Microsoft.UI.Xaml;
@@ -300,6 +301,7 @@ namespace FastExplorer.Views.Settings
                 if (await dialog.ShowAsync() == ContentDialogResult.Primary)
                 {
                     ConfigService.ResetToDefaults();
+                    SystemIntegrationService.SyncShellWindowsRegistryFlag();
                     LoadSettingsToUI();
 
                     if (App.CurrentWindow is global::FastExplorer.MainWindow window)
@@ -315,6 +317,15 @@ namespace FastExplorer.Views.Settings
                 System.Diagnostics.Debug.WriteLine($"[Settings] ResetAllSettings error: {ex.Message}");
             }
         }
+
+        private void ToggleShellWindowsIntegration_Toggled(object sender, RoutedEventArgs e)
+        {
+            if (_isInitializing) return;
+            ConfigService.Current.SystemIntegration.EnableShellWindowsIntegration = ToggleShellWindowsIntegration.IsOn;
+            ConfigService.Save();
+            SystemIntegrationService.SyncShellWindowsRegistryFlag();
+        }
+
 
         #endregion
     }

@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text;
 using Microsoft.Win32;
 using FastExplorer.Core;
 
@@ -61,6 +64,7 @@ namespace FastExplorer.Services
                     ConfigService.Current.SystemIntegration.DisableCapsLockKey
                 );
                 UpdateResidentModeRegistry(ConfigService.Current.Startup.ResidentOnBoot);
+                SyncShellWindowsRegistryFlag();
                 if (ConfigService.Current.SystemIntegration.DisableCapsLockKey)
                 {
                     EnsureCapsLockOff();
@@ -265,6 +269,72 @@ namespace FastExplorer.Services
                     Debug.WriteLine($"[SystemIntegration] SetAsDefaultExplorer error: {ex.Message}");
                     return false;
                 }
+            }
+        }
+
+        private const uint WM_COPYDATA = 0x004A;
+        private static readonly nint COPYDATA_SET_ACTIVE_DIR = 0x46455344; // "FESD"
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct COPYDATASTRUCT
+        {
+            public nint dwData;
+            public int cbData;
+            public nint lpData;
+        }
+
+        public static void SyncShellWindowsRegistryFlag()
+        {
+            try
+            {
+                using var appKey = Registry.CurrentUser.CreateSubKey(@"Software\FastExplorer");
+                appKey?.SetValue("EnableShellWindows", ConfigService.Current.SystemIntegration.EnableShellWindowsIntegration ? 1 : 0, RegistryValueKind.DWord);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[SystemIntegration] SyncShellWindowsRegistryFlag error: {ex.Message}");
+            }
+        }
+
+        public static void SyncActiveFoldersToWatcher(IEnumerable<string> folderPaths)
+        {
+            if (!ConfigService.Current.SystemIntegration.ReplaceDefaultExplorer ||
+                !ConfigService.Current.SystemIntegration.EnableShellWindowsIntegration)
+            {
+                return;
+            }
+
+            try
+            {
+                nint hostHwnd = Win32Interop.FindWindowW("FastExplorerWatcher_ShellHost", null);
+                if (hostHwnd == nint.Zero) return;
+
+                var validDirs = folderPaths
+                    .Where(p => !string.IsNullOrWhiteSpace(p) && Directory.Exists(p))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Take(16)
+                    .ToArray();
+
+                string payload = string.Join("\n", validDirs);
+                byte[] bytes = Encoding.Unicode.GetBytes(payload + "\0");
+
+                unsafe
+                {
+                    fixed (byte* ptr = bytes)
+                    {
+                        var cds = new COPYDATASTRUCT
+                        {
+                            dwData = COPYDATA_SET_ACTIVE_DIR,
+                            cbData = bytes.Length,
+                            lpData = (nint)ptr
+                        };
+                        Win32Interop.SendMessage(hostHwnd, WM_COPYDATA, 0, (nint)(&cds));
+                    }
+                }
+            }
+            catch
+            {
+                // ignored
             }
         }
 

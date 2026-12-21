@@ -93,6 +93,7 @@ namespace FastExplorer
             FileItem.GlobalShowCheckBoxes = ConfigService.Current.Ui.ShowItemCheckBoxes;
             NetworkLocationService.Instance.NetworkLocationChanged += OnNetworkLocationChanged;
             InitializeFileListEvents();
+            InitializeHorizontalSwipeNavigation();
             InitializeColumnResize();
 
             // 名前欄以外をタップ・クリックしたときに名前変更を確実にキャンセルするグローバル監視
@@ -120,6 +121,7 @@ namespace FastExplorer
         private void MainWindow_RootGridLoaded(object sender, RoutedEventArgs e)
         {
             RootGrid.Loaded -= MainWindow_RootGridLoaded;
+            SetupChildWindowSubclasses();
             if (System.Threading.Interlocked.Exchange(ref _rootGridLoadedLogged, 1) == 0)
             {
                 FastExplorer.Helpers.StartupProfiler.Mark("RootGrid.Loaded");

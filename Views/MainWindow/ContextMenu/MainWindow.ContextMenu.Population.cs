@@ -226,10 +226,18 @@ namespace FastExplorer
                     standardItems.Add(CreateContextButton("\uE8E5", "開く", ContextMenuOpen_Click, itemStyle));
                 }
 
-                // 新しいタブで開く
-                if (isDirectory && !isInsideArchive)
+                // 新しいタブで開く (フォルダー・アーカイブ・shell: 仮想フォルダー、複数選択対応)
+                if (!isInsideArchive)
                 {
-                    standardItems.Add(CreateContextButton("\uE737", "新しいタブで開く", ContextMenuOpenNewTab_Click, itemStyle));
+                    var newTabTargets = selectedItems.Where(CanOpenInNewTab).ToList();
+                    if (newTabTargets.Count == 1)
+                    {
+                        standardItems.Add(CreateContextButton("\uE737", "新しいタブで開く", ContextMenuOpenNewTab_Click, itemStyle));
+                    }
+                    else if (newTabTargets.Count > 1)
+                    {
+                        standardItems.Add(CreateContextButton("\uE737", $"新しいタブで開く ({newTabTargets.Count})", ContextMenuOpenNewTab_Click, itemStyle));
+                    }
                 }
 
                 // プログラムから開く

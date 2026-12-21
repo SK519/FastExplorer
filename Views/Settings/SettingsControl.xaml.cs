@@ -156,6 +156,8 @@ namespace FastExplorer.Views.Settings
                 if (ToggleDefaultExplorer != null) ToggleDefaultExplorer.IsOn = isDef;
                 UpdateDefaultExplorerStatusBadge(isDef);
 
+                if (ToggleShellWindowsIntegration != null) ToggleShellWindowsIntegration.IsOn = config.SystemIntegration.EnableShellWindowsIntegration;
+
                 if (ToggleDisableCopilotKey != null) ToggleDisableCopilotKey.IsOn = config.SystemIntegration.DisableCopilotKey;
                 if (ToggleDisableCapsLockKey != null) ToggleDisableCapsLockKey.IsOn = config.SystemIntegration.DisableCapsLockKey;
             }

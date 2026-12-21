@@ -300,7 +300,7 @@
                         <!-- 通常フォルダー一覧 (ListView / GridView / Marquee) -->
                         <Grid x:Name="FileListContainer" PointerWheelChanged="FileListContainer_PointerWheelChanged">
                             <ListView x:Name="FileListView" SelectionMode="Extended" IsMultiSelectCheckBoxEnabled="False" ItemTemplate="{StaticResource DetailsItemTemplate}" DoubleTapped="FileListView_DoubleTapped" RightTapped="FileListView_RightTapped" KeyDown="FileListView_KeyDown" SelectionChanged="FileListView_SelectionChanged" ContextRequested="FileListView_ContextRequested" ContainerContentChanging="FileList_ContainerContentChanging" Padding="4,2"
-                                      ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollMode="Enabled"
+                                      ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollMode="Enabled" ScrollViewer.ZoomMode="Disabled"
                                       CanDragItems="True" AllowDrop="True" DragItemsStarting="FileList_DragItemsStarting" DragItemsCompleted="FileList_DragItemsCompleted" DragOver="FileList_DragOver" Drop="FileList_Drop" DragLeave="FileList_DragLeave">
                                 <ListView.ItemContainerStyle>
                                     <Style TargetType="ListViewItem">
@@ -318,6 +318,7 @@
                                 <ListView.ItemContainerTransitions><TransitionCollection/></ListView.ItemContainerTransitions>
                             </ListView>
                             <GridView x:Name="FileGridView" Visibility="Collapsed" SelectionMode="Extended" IsMultiSelectCheckBoxEnabled="False" IsItemClickEnabled="True" ItemClick="FileList_ItemClick" DoubleTapped="FileGridView_DoubleTapped" RightTapped="FileGridView_RightTapped" KeyDown="FileGridView_KeyDown" SelectionChanged="FileGridView_SelectionChanged" ContextRequested="FileGridView_ContextRequested" ContainerContentChanging="FileList_ContainerContentChanging" Padding="8,8"
+                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.ZoomMode="Disabled"
                                       CanDragItems="True" AllowDrop="True" DragItemsStarting="FileList_DragItemsStarting" DragItemsCompleted="FileList_DragItemsCompleted" DragOver="FileList_DragOver" Drop="FileList_Drop" DragLeave="FileList_DragLeave">
                                 <GridView.ItemContainerStyle>
                                     <Style TargetType="GridViewItem">

@@ -306,7 +306,7 @@ namespace FastExplorer
                 if (e.OriginalSource is DependencyObject dep)
                 {
                     var listViewItem = dep.FindParent<ListViewItem>();
-                    if (listViewItem?.Content is FileItem item && (item.IsDirectory || ArchiveService.IsSupportedArchive(item.FullPath) || item.FullPath.StartsWith("shell:")))
+                    if (listViewItem?.Content is FileItem item && CanOpenInNewTab(item))
                     {
                         CreateNewTab(item.FullPath);
                         e.Handled = true;
@@ -350,7 +350,7 @@ namespace FastExplorer
                 if (e.OriginalSource is DependencyObject dep)
                 {
                     var gridViewItem = dep.FindParent<GridViewItem>();
-                    if (gridViewItem?.Content is FileItem item && (item.IsDirectory || ArchiveService.IsSupportedArchive(item.FullPath) || item.FullPath.StartsWith("shell:")))
+                    if (gridViewItem?.Content is FileItem item && CanOpenInNewTab(item))
                     {
                         CreateNewTab(item.FullPath);
                         e.Handled = true;

@@ -10,14 +10,45 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, HHOOK, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN,
-    WM_SYSKEYUP,
+    CallNextHookEx, HHOOK, KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_INJECTED, WM_KEYDOWN, WM_KEYUP,
+    WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 
 pub static HOOK_HANDLE: AtomicIsize = AtomicIsize::new(0);
 static IS_LWIN_DOWN: AtomicBool = AtomicBool::new(false);
 static IS_RWIN_DOWN: AtomicBool = AtomicBool::new(false);
+static IS_E_SUPPRESSED: AtomicBool = AtomicBool::new(false);
 static IS_RESETTING_CAPSLOCK: AtomicBool = AtomicBool::new(false);
+
+unsafe fn send_win_chord_mask_key() {
+    let inputs = [
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(0xE8),
+                    wScan: 0,
+                    dwFlags: Default::default(),
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        },
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(0xE8),
+                    wScan: 0,
+                    dwFlags: KEYEVENTF_KEYUP,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        },
+    ];
+    let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+}
 
 pub fn ensure_capslock_off() {
     unsafe {
@@ -118,28 +149,43 @@ pub unsafe extern "system" fn low_level_keyboard_proc(
             } else if is_up {
                 IS_RWIN_DOWN.store(false, Ordering::Relaxed);
             }
-        } else if (key.vkCode == b'E' as u32 || key.vkCode == b'e' as u32) && is_down {
-            let lwin_phys = (GetAsyncKeyState(VK_LWIN.0 as i32) as u16 & 0x8000) != 0;
-            let rwin_phys = (GetAsyncKeyState(VK_RWIN.0 as i32) as u16 & 0x8000) != 0;
-            if !lwin_phys {
-                IS_LWIN_DOWN.store(false, Ordering::Relaxed);
-            }
-            if !rwin_phys {
-                IS_RWIN_DOWN.store(false, Ordering::Relaxed);
-            }
+        } else if (key.vkCode == b'E' as u32 || key.vkCode == b'e' as u32)
+            && (key.flags.0 & LLKHF_INJECTED.0) == 0
+        {
+            if is_up {
+                if IS_E_SUPPRESSED.swap(false, Ordering::Relaxed) {
+                    return LRESULT(1);
+                }
+            } else if is_down {
+                let lwin_phys = (GetAsyncKeyState(VK_LWIN.0 as i32) as u16 & 0x8000) != 0;
+                let rwin_phys = (GetAsyncKeyState(VK_RWIN.0 as i32) as u16 & 0x8000) != 0;
+                if !lwin_phys {
+                    IS_LWIN_DOWN.store(false, Ordering::Relaxed);
+                }
+                if !rwin_phys {
+                    IS_RWIN_DOWN.store(false, Ordering::Relaxed);
+                }
 
-            let is_win = lwin_phys
-                || rwin_phys
-                || (IS_LWIN_DOWN.load(Ordering::Relaxed) && lwin_phys)
-                || (IS_RWIN_DOWN.load(Ordering::Relaxed) && rwin_phys);
+                let is_win = lwin_phys
+                    || rwin_phys
+                    || (IS_LWIN_DOWN.load(Ordering::Relaxed) && lwin_phys)
+                    || (IS_RWIN_DOWN.load(Ordering::Relaxed) && rwin_phys);
 
-            let is_ctrl = (GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0;
-            let is_alt = (GetAsyncKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0;
-            let is_shift = (GetAsyncKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0;
+                let is_ctrl = (GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0;
+                let is_alt = (GetAsyncKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0;
+                let is_shift = (GetAsyncKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0;
 
-            if is_win && !is_ctrl && !is_alt && !is_shift && is_default_explorer_enabled() {
-                launch_or_activate_fast_explorer(None);
-                return LRESULT(1);
+                if is_win && !is_ctrl && !is_alt && !is_shift && is_default_explorer_enabled() {
+                    // Send unassigned 0xE8 key so Windows and third-party taskbars do not treat Win release as a bare Start key press.
+                    send_win_chord_mask_key();
+                    if !IS_E_SUPPRESSED.swap(true, Ordering::Relaxed) {
+                        std::thread::spawn(|| {
+                            launch_or_activate_fast_explorer(None);
+                        });
+                    }
+                    return LRESULT(1);
+                }
+                IS_E_SUPPRESSED.store(false, Ordering::Relaxed);
             }
         }
     }

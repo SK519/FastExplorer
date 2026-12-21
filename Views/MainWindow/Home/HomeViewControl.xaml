@@ -7,7 +7,7 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
 
-    <ScrollViewer x:Name="HomeViewScrollViewer" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="20,12">
+    <ScrollViewer x:Name="HomeViewScrollViewer" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled" ZoomMode="Disabled" Padding="20,12">
         <StackPanel Spacing="22" MaxWidth="1600" HorizontalAlignment="Stretch">
             <!-- セクション 1: クイック アクセス -->
             <StackPanel Spacing="8">

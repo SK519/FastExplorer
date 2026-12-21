@@ -482,6 +482,21 @@
                         </Grid>
                     </Border>
 
+                    <!-- 「フォルダーに表示」 (IShellWindows) 統合 -->
+                    <Border Background="{ThemeResource LayerFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="20">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center" Spacing="4">
+                                <TextBlock Text="「フォルダーに表示」 (IShellWindows) 統合" FontWeight="SemiBold" FontSize="15"/>
+                                <TextBlock Text="Chrome やチャットアプリ等の「フォルダーに表示」要求を 20 秒待機なしで直接受け取り、FastExplorer 内で該当ファイルを選択します。" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                            <ToggleSwitch x:Name="ToggleShellWindowsIntegration" Grid.Column="1" VerticalAlignment="Center" Toggled="ToggleShellWindowsIntegration_Toggled"/>
+                        </Grid>
+                    </Border>
+
                     <!-- キーボード制御 (誤爆防止・無効化) -->
                     <Border Background="{ThemeResource LayerFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8" Padding="20">
                         <StackPanel Spacing="16">

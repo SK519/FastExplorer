@@ -34,6 +34,7 @@ SolidCompression=yes
 WizardStyle=modern
 ArchitecturesInstallIn64BitMode=x64compatible arm64
 PrivilegesRequired=admin
+UsedUserAreasWarning=no
 VersionInfoVersion={#MyAppVersion}
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription=FastExplorer Installer
@@ -97,7 +98,7 @@ Root: HKCU; Subkey: "Software\Classes\Drive\shell\explore\command"; ValueType: s
 Root: HKCU; Subkey: "Software\Classes\Drive\shell\explore\command"; ValueType: string; ValueName: "DelegateExecute"; ValueData: "{{11dbb47c-a525-400b-9e80-a54615a090c0}"; Flags: uninsdeletekey
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall
+Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall runasoriginaluser
 
 [Code]
 procedure KillRunningProcesses();
@@ -308,8 +309,13 @@ begin
   Exec('schtasks.exe', '/create /tn "FastExplorer_Background" /xml "' + XmlPath + '" /f', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   DeleteFile(XmlPath);
 
-  // インストール完了直後に Watcher を起動して Win+E 即応開始
-  Exec(WatcherPath, '', '', SW_HIDE, ewNoWait, ResultCode);
+  // インストール完了直後に Watcher を非昇格ユーザー権限で起動して Win+E 即応開始
+  // (管理者権限で直接 Exec すると、Watcher から起動される FastExplorer.exe まで昇格状態になり
+  //  通常権限からの Named Pipe 接続が拒否されて再起動できなくなる)
+  if not ExecAsOriginalUser(WatcherPath, '', '', SW_HIDE, ewNoWait, ResultCode) then
+  begin
+    Exec('schtasks.exe', '/run /tn "FastExplorer_Background"', '', SW_HIDE, ewNoWait, ResultCode);
+  end;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

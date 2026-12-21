@@ -108,11 +108,19 @@ namespace FastExplorer
             OpenSelectedItem();
         }
 
+        internal static bool CanOpenInNewTab(FileItem? item)
+        {
+            if (item == null || string.IsNullOrEmpty(item.FullPath)) return false;
+            return item.IsDirectory
+                || ArchiveService.IsSupportedArchive(item.FullPath)
+                || item.FullPath.StartsWith("shell:", StringComparison.OrdinalIgnoreCase);
+        }
+
         private void ContextMenuOpenNewTab_Click(object sender, RoutedEventArgs e)
         {
-            var item = GetContextTargetItem();
+            var targets = GetContextTargetItems().Where(CanOpenInNewTab).ToList();
             ItemContextMenu.Hide();
-            if (item != null && !string.IsNullOrEmpty(item.FullPath))
+            foreach (var item in targets)
             {
                 CreateNewTab(item.FullPath);
             }

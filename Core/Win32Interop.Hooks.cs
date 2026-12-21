@@ -11,6 +11,7 @@ namespace FastExplorer.Core
         public const uint WM_MOUSEWHEEL = 0x020A;
         public const uint WM_XBUTTONDOWN = 0x020B;
         public const uint WM_XBUTTONUP = 0x020C;
+        public const uint WM_MOUSEHWHEEL = 0x020E;
         public const uint WM_APPCOMMAND = 0x0319;
         public const int APPCOMMAND_BROWSER_BACKWARD = 1;
         public const int APPCOMMAND_BROWSER_FORWARD = 2;
@@ -52,6 +53,15 @@ namespace FastExplorer.Core
 
         [DllImport("comctl32.dll", SetLastError = true)]
         public static extern nint DefSubclassProc(nint hWnd, uint uMsg, nuint wParam, nint lParam);
+
+        public delegate bool EnumWindowsProc(nint hWnd, nint lParam);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool EnumChildWindows(nint hWndParent, EnumWindowsProc lpEnumFunc, nint lParam);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern int GetClassNameW(nint hWnd, char[] lpClassName, int nMaxCount);
 
         #region Global HotKeys & Low-Level Keyboard Hook
 

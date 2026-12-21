@@ -142,6 +142,71 @@ namespace FastExplorer
             }
         }
 
+        private static string NormalizeDirectoryKey(string? path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return string.Empty;
+            string trimmed = path.Trim().Replace('/', '\\').TrimEnd('\\');
+            if (trimmed.Length == 2 && char.IsLetter(trimmed[0]) && trimmed[1] == ':')
+            {
+                return trimmed + "\\";
+            }
+            return trimmed;
+        }
+
+        public bool TryFocusAndSelectInOpenTab(string targetPath, string selectItemName)
+        {
+            string targetKey = NormalizeDirectoryKey(targetPath);
+            if (string.IsNullOrEmpty(targetKey)) return false;
+
+            foreach (var tabViewItem in MainTabView.TabItems.OfType<TabViewItem>())
+            {
+                if (tabViewItem.DataContext is not NavigationTabItem navTab) continue;
+                if (!string.Equals(NormalizeDirectoryKey(navTab.CurrentPath), targetKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                MainTabView.SelectedItem = tabViewItem;
+                BindCurrentTabToUi();
+
+                if (!string.IsNullOrEmpty(selectItemName))
+                {
+                    var match = navTab.Items.FirstOrDefault(i =>
+                        i.Name.Equals(selectItemName, StringComparison.OrdinalIgnoreCase) ||
+                        (!string.IsNullOrEmpty(i.ShortcutPath) && Path.GetFileName(i.ShortcutPath).Equals(selectItemName, StringComparison.OrdinalIgnoreCase)));
+
+                    if (match != null)
+                    {
+                        SelectSingleItem(match);
+                        var list = ActiveListControl;
+                        if (list != null)
+                        {
+                            list.UpdateLayout();
+                            list.ScrollIntoView(match);
+                        }
+                        UpdateSelectionVisuals();
+                        UpdatePreviewPane();
+                    }
+                    else
+                    {
+                        navTab.PendingSelectedItemName = selectItemName;
+                        navTab.NavigateTo(navTab.CurrentPath, false);
+                    }
+                }
+                return true;
+            }
+            return false;
+        }
+
+        private static void NotifyWatcherActiveFolders()
+        {
+            var paths = App.OpenWindows
+                .SelectMany(w => w._tabs)
+                .Select(t => t.CurrentPath)
+                .Where(p => !string.IsNullOrWhiteSpace(p));
+            SystemIntegrationService.SyncActiveFoldersToWatcher(paths);
+        }
+
         private void SyncTabsOrder()
         {
             _tabs.Clear();
@@ -152,6 +217,7 @@ namespace FastExplorer
                     _tabs.Add(navTab);
                 }
             }
+            NotifyWatcherActiveFolders();
         }
 
         private sealed class TabEventHandlers
@@ -203,6 +269,7 @@ namespace FastExplorer
             Action<NavigationTabItem> navigatedHandler = (navTab) =>
             {
                 tabViewItem.IconSource = IconThumbnailService.GetIconSourceForNavigationPath(navTab.CurrentPath);
+                NotifyWatcherActiveFolders();
 
                 if (CurrentTab == navTab)
                 {

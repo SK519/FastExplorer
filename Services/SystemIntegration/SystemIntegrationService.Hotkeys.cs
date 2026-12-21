@@ -16,6 +16,8 @@ namespace FastExplorer.Services
         private static Win32Interop.LowLevelKeyboardProc? _hookProc;
         private static bool _isLWinDown = false;
         private static bool _isRWinDown = false;
+        private static bool _isESuppressed = false;
+        private const uint LLKHF_INJECTED = 0x10;
 
         #region Win + E Global Keyboard Interception
 
@@ -138,9 +140,17 @@ namespace FastExplorer.Services
                         else if (wParam == Win32Interop.WM_KEYUP || wParam == Win32Interop.WM_SYSKEYUP)
                             _isRWinDown = false;
                     }
-                    else if (hookStruct.vkCode == Win32Interop.VK_E)
+                    else if (hookStruct.vkCode == Win32Interop.VK_E && (hookStruct.flags & LLKHF_INJECTED) == 0)
                     {
-                        if (wParam == Win32Interop.WM_KEYDOWN || wParam == Win32Interop.WM_SYSKEYDOWN)
+                        if (wParam == Win32Interop.WM_KEYUP || wParam == Win32Interop.WM_SYSKEYUP)
+                        {
+                            if (_isESuppressed)
+                            {
+                                _isESuppressed = false;
+                                return (nint)1;
+                            }
+                        }
+                        else if (wParam == Win32Interop.WM_KEYDOWN || wParam == Win32Interop.WM_SYSKEYDOWN)
                         {
                             bool isLWinPhys = (Win32Interop.GetAsyncKeyState(Win32Interop.VK_LWIN) & 0x8000) != 0;
                             bool isRWinPhys = (Win32Interop.GetAsyncKeyState(Win32Interop.VK_RWIN) & 0x8000) != 0;
@@ -157,11 +167,20 @@ namespace FastExplorer.Services
                             {
                                 if (ConfigService.Current.SystemIntegration.ReplaceDefaultExplorer || ConfigService.Current.SystemIntegration.InterceptWinE)
                                 {
-                                    Debug.WriteLine("[SystemIntegration] Intercepted Win + E globally via Hook!");
-                                    WinEHotKeyPressed?.Invoke();
+                                    // Win キー単体押しと誤認されてスタートメニューが開くのを防ぐため、未割当キー 0xE8 を挿入する
+                                    Win32Interop.keybd_event(0xE8, 0, 0, 0);
+                                    Win32Interop.keybd_event(0xE8, 0, 2 /* KEYEVENTF_KEYUP */, 0);
+
+                                    if (!_isESuppressed)
+                                    {
+                                        _isESuppressed = true;
+                                        Debug.WriteLine("[SystemIntegration] Intercepted Win + E globally via Hook!");
+                                        WinEHotKeyPressed?.Invoke();
+                                    }
                                     return (nint)1; // イベントをここで消費し、Windows 標準 Explorer の起動を阻止
                                 }
                             }
+                            _isESuppressed = false;
                         }
                     }
                 }

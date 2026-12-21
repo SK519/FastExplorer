@@ -373,7 +373,10 @@ namespace FastExplorer
 
             if (!string.IsNullOrEmpty(initialPath))
             {
-                CreateNewTab(initialPath, selectItemName);
+                if (string.IsNullOrEmpty(selectItemName) || !TryFocusAndSelectInOpenTab(initialPath, selectItemName))
+                {
+                    CreateNewTab(initialPath, selectItemName);
+                }
             }
             else if (TabCount == 0)
             {
@@ -391,6 +394,7 @@ namespace FastExplorer
 
             if (wasHidden)
             {
+                SetupChildWindowSubclasses();
                 SetupTitleBarTheme();
                 Win32Interop.ResetNonClientCaptionHover(WindowHandle);
                 this.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
@@ -580,19 +584,76 @@ namespace FastExplorer
         }
 
         private Win32Interop.SUBCLASSPROC? _mainWindowSubclassProc;
+        private Win32Interop.SUBCLASSPROC? _inputSiteSubclassProc;
+        private readonly System.Collections.Generic.HashSet<nint> _subclassedChildHwnds = [];
+        private TouchpadSwipeDetector? _touchpadSwipeDetector;
 
         private void SetupMainWindowSubclass()
         {
-            if (WindowHandle == 0 || _mainWindowSubclassProc != null) return;
-            _mainWindowSubclassProc = MainWindowWndProc;
-            Win32Interop.SetWindowSubclass(WindowHandle, _mainWindowSubclassProc, 100, 0);
+            if (WindowHandle == 0) return;
+            if (_mainWindowSubclassProc == null)
+            {
+                _mainWindowSubclassProc = MainWindowWndProc;
+                Win32Interop.SetWindowSubclass(WindowHandle, _mainWindowSubclassProc, 100, 0);
 
-            SystemIntegrationService.WinEHotKeyPressed -= OnWinEHotKeyPressed;
-            SystemIntegrationService.WinEHotKeyPressed += OnWinEHotKeyPressed;
+                SystemIntegrationService.WinEHotKeyPressed -= OnWinEHotKeyPressed;
+                SystemIntegrationService.WinEHotKeyPressed += OnWinEHotKeyPressed;
+            }
+
+            if (_touchpadSwipeDetector == null)
+            {
+                _touchpadSwipeDetector = new TouchpadSwipeDetector();
+                _touchpadSwipeDetector.Register(WindowHandle);
+            }
+
+            SetupChildWindowSubclasses();
+        }
+
+        private void SetupChildWindowSubclasses()
+        {
+            if (WindowHandle == 0) return;
+            _inputSiteSubclassProc ??= ChildInputWndProc;
+
+            Win32Interop.EnumChildWindows(WindowHandle, (childHwnd, _) =>
+            {
+                if (_subclassedChildHwnds.Contains(childHwnd)) return true;
+
+                var classBuf = new char[256];
+                int len = Win32Interop.GetClassNameW(childHwnd, classBuf, classBuf.Length);
+                if (len <= 0) return true;
+
+                string className = new string(classBuf, 0, len);
+                if (className == "InputSiteWindowClass" ||
+                    className == "Microsoft.UI.Content.DesktopChildSiteBridge")
+                {
+                    if (Win32Interop.SetWindowSubclass(childHwnd, _inputSiteSubclassProc, 102, 0))
+                    {
+                        _subclassedChildHwnds.Add(childHwnd);
+                    }
+                }
+                return true;
+            }, nint.Zero);
         }
 
         private void RemoveMainWindowSubclass()
         {
+            _touchpadSwipeDetector?.Dispose();
+            _touchpadSwipeDetector = null;
+
+            if (_inputSiteSubclassProc != null && _subclassedChildHwnds.Count > 0)
+            {
+                foreach (var childHwnd in _subclassedChildHwnds)
+                {
+                    try
+                    {
+                        Win32Interop.RemoveWindowSubclass(childHwnd, _inputSiteSubclassProc, 102);
+                    }
+                    catch { }
+                }
+                _subclassedChildHwnds.Clear();
+                _inputSiteSubclassProc = null;
+            }
+
             if (_mainWindowSubclassProc != null && WindowHandle != 0)
             {
                 try
@@ -602,6 +663,15 @@ namespace FastExplorer
                 catch { }
                 _mainWindowSubclassProc = null;
             }
+        }
+
+        private nint ChildInputWndProc(nint hWnd, uint uMsg, nuint wParam, nint lParam, nuint uIdSubclass, nuint dwRefData)
+        {
+            if (uMsg == Win32Interop.WM_MOUSEHWHEEL)
+            {
+                EnqueueHorizontalWheelNavigation(wParam);
+            }
+            return Win32Interop.DefSubclassProc(hWnd, uMsg, wParam, lParam);
         }
 
         private void OnWinEHotKeyPressed()
@@ -614,6 +684,190 @@ namespace FastExplorer
 
         private const uint WM_QUERYENDSESSION = 0x0011;
         private const uint WM_ENDSESSION = 0x0016;
+
+        #region Two-Finger Horizontal Swipe Navigation
+
+        private const int HorizontalSwipeThreshold = 80;
+        private const double HorizontalSwipeGestureGapMs = 250;
+        private const double HorizontalSwipeCooldownMs = 400;
+        private const double RawSwipeWheelSuppressMs = 700;
+
+        private int _horizontalSwipeAccumulatedDelta;
+        private long _lastHorizontalSwipeEventTimestamp;
+        private long _lastHorizontalSwipeNavTimestamp;
+        private long _lastRawSwipeTimestamp;
+        private bool _horizontalSwipeFiredInGesture;
+
+        private void InitializeHorizontalSwipeNavigation()
+        {
+            if (MainContentHostGrid == null) return;
+            MainContentHostGrid.AddHandler(
+                UIElement.PointerWheelChangedEvent,
+                new Microsoft.UI.Xaml.Input.PointerEventHandler(MainContentHostGrid_PointerWheelChanged),
+                true);
+        }
+
+        private void ExecuteTouchpadSwipeNavigation(TouchpadSwipeDirection direction)
+        {
+            if (direction == TouchpadSwipeDirection.None || IsHiddenInBackground || CurrentTab == null) return;
+            if (SettingsTabHostGrid?.Visibility == Visibility.Visible) return;
+            if (_isItemContextMenuOpen || _isMarqueeSelecting) return;
+            if (IsCtrlPressed() || IsShiftPressed() || IsAltPressed()) return;
+            if (CurrentTab.Items != null && CurrentTab.Items.Any(i => i.IsRenaming)) return;
+
+            long now = Stopwatch.GetTimestamp();
+            if (_lastHorizontalSwipeNavTimestamp != 0 &&
+                Stopwatch.GetElapsedTime(_lastHorizontalSwipeNavTimestamp, now).TotalMilliseconds < HorizontalSwipeCooldownMs)
+            {
+                return;
+            }
+
+            if (direction == TouchpadSwipeDirection.Right)
+            {
+                if (CurrentTab.CanGoBack)
+                {
+                    _lastHorizontalSwipeNavTimestamp = now;
+                    _lastRawSwipeTimestamp = now;
+                    CurrentTab.GoBack();
+                    UpdateToolbarState();
+                }
+            }
+            else if (direction == TouchpadSwipeDirection.Left)
+            {
+                if (CurrentTab.CanGoForward)
+                {
+                    _lastHorizontalSwipeNavTimestamp = now;
+                    _lastRawSwipeTimestamp = now;
+                    CurrentTab.GoForward();
+                    UpdateToolbarState();
+                }
+            }
+        }
+
+        private void MainContentHostGrid_PointerWheelChanged(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+        {
+            if (sender is not UIElement host) return;
+            var properties = e.GetCurrentPoint(host).Properties;
+            if (!properties.IsHorizontalMouseWheel) return;
+
+            int delta = properties.MouseWheelDelta;
+            if (delta == 0) return;
+
+            if (e.OriginalSource is DependencyObject dep)
+            {
+                if (dep.FindParent<Microsoft.UI.Xaml.Controls.TextBox>() != null ||
+                    dep.FindParent<Microsoft.UI.Xaml.Controls.AutoSuggestBox>() != null ||
+                    dep.FindParent<Microsoft.UI.Xaml.Controls.ComboBox>() != null)
+                {
+                    return;
+                }
+            }
+
+            if (TryHandleHorizontalSwipeNavigation(delta))
+            {
+                e.Handled = true;
+            }
+        }
+
+        private bool TryHandleHorizontalSwipeNavigation(int delta)
+        {
+            if (delta == 0 || CurrentTab == null) return false;
+            if (SettingsTabHostGrid?.Visibility == Visibility.Visible) return false;
+            if (_isItemContextMenuOpen || _isMarqueeSelecting) return false;
+            if (IsCtrlPressed() || IsShiftPressed() || IsAltPressed()) return false;
+
+            long now = Stopwatch.GetTimestamp();
+
+            // HID Raw Input で直前に 2 本指スワイプを処理済みなら二重発火を防止
+            if (_lastRawSwipeTimestamp != 0 &&
+                Stopwatch.GetElapsedTime(_lastRawSwipeTimestamp, now).TotalMilliseconds < RawSwipeWheelSuppressMs)
+            {
+                return false;
+            }
+
+            if (_lastHorizontalSwipeEventTimestamp == 0 ||
+                Stopwatch.GetElapsedTime(_lastHorizontalSwipeEventTimestamp, now).TotalMilliseconds > HorizontalSwipeGestureGapMs)
+            {
+                _horizontalSwipeAccumulatedDelta = 0;
+                _horizontalSwipeFiredInGesture = false;
+            }
+            _lastHorizontalSwipeEventTimestamp = now;
+
+            if (_horizontalSwipeFiredInGesture)
+            {
+                return false;
+            }
+
+            if (_lastHorizontalSwipeNavTimestamp != 0 &&
+                Stopwatch.GetElapsedTime(_lastHorizontalSwipeNavTimestamp, now).TotalMilliseconds < HorizontalSwipeCooldownMs)
+            {
+                return false;
+            }
+
+            if ((_horizontalSwipeAccumulatedDelta > 0 && delta < 0) ||
+                (_horizontalSwipeAccumulatedDelta < 0 && delta > 0))
+            {
+                _horizontalSwipeAccumulatedDelta = 0;
+            }
+
+            _horizontalSwipeAccumulatedDelta += delta;
+
+            if (Math.Abs(_horizontalSwipeAccumulatedDelta) < HorizontalSwipeThreshold)
+            {
+                return false;
+            }
+
+            int direction = _horizontalSwipeAccumulatedDelta;
+            _horizontalSwipeAccumulatedDelta = 0;
+
+            if (direction < 0)
+            {
+                if (CurrentTab.CanGoBack)
+                {
+                    _horizontalSwipeFiredInGesture = true;
+                    _lastHorizontalSwipeNavTimestamp = now;
+                    CurrentTab.GoBack();
+                    UpdateToolbarState();
+                    return true;
+                }
+            }
+            else if (direction > 0)
+            {
+                if (CurrentTab.CanGoForward)
+                {
+                    _horizontalSwipeFiredInGesture = true;
+                    _lastHorizontalSwipeNavTimestamp = now;
+                    CurrentTab.GoForward();
+                    UpdateToolbarState();
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private void EnqueueHorizontalWheelNavigation(nuint wParam)
+        {
+            short delta = (short)((wParam >> 16) & 0xFFFF);
+            if (delta == 0) return;
+
+            this.DispatcherQueue.TryEnqueue(() =>
+            {
+                if (IsHiddenInBackground || MainContentHostGrid == null) return;
+                if (!Win32Interop.GetCursorPos(out var cursorPos)) return;
+                if (!TryGetElementScreenRect(MainContentHostGrid, out var rect)) return;
+                if (cursorPos.X < rect.Left || cursorPos.X > rect.Right ||
+                    cursorPos.Y < rect.Top || cursorPos.Y > rect.Bottom)
+                {
+                    return;
+                }
+                if (CurrentTab?.Items != null && CurrentTab.Items.Any(i => i.IsRenaming)) return;
+
+                TryHandleHorizontalSwipeNavigation(delta);
+            });
+        }
+
+        #endregion
 
         private nint MainWindowWndProc(nint hWnd, uint uMsg, nuint wParam, nint lParam, nuint uIdSubclass, nuint dwRefData)
         {
@@ -629,6 +883,19 @@ namespace FastExplorer
                     App.RequestFullExit();
                 });
                 return nint.Zero;
+            }
+            else if (uMsg == TouchpadSwipeDetector.WM_INPUT)
+            {
+                var swipeDir = _touchpadSwipeDetector?.ProcessWmInput(lParam) ?? TouchpadSwipeDirection.None;
+                if (swipeDir != TouchpadSwipeDirection.None)
+                {
+                    _lastRawSwipeTimestamp = Stopwatch.GetTimestamp();
+                    this.DispatcherQueue.TryEnqueue(() => ExecuteTouchpadSwipeNavigation(swipeDir));
+                }
+            }
+            else if (uMsg == Win32Interop.WM_MOUSEHWHEEL)
+            {
+                EnqueueHorizontalWheelNavigation(wParam);
             }
             else if (uMsg == Win32Interop.WM_XBUTTONUP)
             {

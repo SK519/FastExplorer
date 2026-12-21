@@ -9,10 +9,68 @@ namespace FastExplorer.Services
 {
     public static partial class SystemIntegrationService
     {
+        private static bool IsExplorerOwningTrayWindow()
+        {
+            nint tray = Win32Interop.FindWindowW("Shell_TrayWnd", null);
+            if (tray == nint.Zero) return false;
+
+            Win32Interop.GetWindowThreadProcessId(tray, out uint pid);
+            if (pid == 0) return false;
+
+            try
+            {
+                using var proc = Process.GetProcessById((int)pid);
+                return proc.ProcessName.Equals("explorer", StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static bool IsCustomShellActive()
+        {
+            try
+            {
+                using (var hkcuWinlogon = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows NT\CurrentVersion\Winlogon"))
+                {
+                    string? customShell = hkcuWinlogon?.GetValue("Shell") as string;
+                    if (!string.IsNullOrWhiteSpace(customShell) &&
+                        !customShell.Contains("explorer.exe", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
+
+                if (Process.GetProcessesByName("explorer").Length == 0)
+                {
+                    using var hklmWinlogon = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon");
+                    object? autoRestart = hklmWinlogon?.GetValue("AutoRestartShell");
+                    if (autoRestart is int ar && ar == 0)
+                    {
+                        return true;
+                    }
+                    if (!IsExplorerOwningTrayWindow() && Win32Interop.FindWindowW("Shell_TrayWnd", null) != nint.Zero)
+                    {
+                        return true;
+                    }
+                }
+            }
+            catch { }
+
+            return false;
+        }
+
         public static void RestartWindowsExplorer()
         {
             try
             {
+                if (IsCustomShellActive())
+                {
+                    // サードパーティシェルが稼働中の場合、explorer.exe を強制起動・終了するとシェルと競合するためスキップする
+                    return;
+                }
+
                 long now = Environment.TickCount64;
                 if (now - _lastExplorerRestartTime < 4000)
                 {
@@ -29,7 +87,8 @@ namespace FastExplorer.Services
                 System.Threading.Tasks.Task.Run(async () =>
                 {
                     await System.Threading.Tasks.Task.Delay(1200);
-                    if (Win32Interop.FindWindowW("Shell_TrayWnd", null) == nint.Zero &&
+                    if (!IsCustomShellActive() &&
+                        !IsExplorerOwningTrayWindow() &&
                         Process.GetProcessesByName("explorer").Length == 0)
                     {
                         try

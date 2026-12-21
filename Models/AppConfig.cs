@@ -130,6 +130,7 @@ namespace FastExplorer.Models
         public bool InterceptWinE { get; set; } = false;
         public bool DisableCopilotKey { get; set; } = true;
         public bool DisableCapsLockKey { get; set; } = true;
+        public bool EnableShellWindowsIntegration { get; set; } = true;
     }
 
     public class UpdateConfig
