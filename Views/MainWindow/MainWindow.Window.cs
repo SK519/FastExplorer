@@ -682,6 +682,7 @@ namespace FastExplorer
             });
         }
 
+        private const uint WM_ACTIVATE = 0x0006;
         private const uint WM_QUERYENDSESSION = 0x0011;
         private const uint WM_ENDSESSION = 0x0016;
 
@@ -777,6 +778,12 @@ namespace FastExplorer
             if (IsCtrlPressed() || IsShiftPressed() || IsAltPressed()) return false;
 
             long now = Stopwatch.GetTimestamp();
+
+            // 3本指以上の接触や、1本静止＋1本移動など非スワイプ操作中はホイール経路でも誤発火させない
+            if (_touchpadSwipeDetector?.ShouldSuppressWheelNavigation() == true)
+            {
+                return false;
+            }
 
             // HID Raw Input で直前に 2 本指スワイプを処理済みなら二重発火を防止
             if (_lastRawSwipeTimestamp != 0 &&
@@ -874,6 +881,10 @@ namespace FastExplorer
             if (uMsg == WM_QUERYENDSESSION)
             {
                 return (nint)1;
+            }
+            else if (uMsg == WM_ACTIVATE && (wParam & 0xFFFF) == 0)
+            {
+                _touchpadSwipeDetector?.ResetState();
             }
             else if (uMsg == WM_ENDSESSION && wParam != 0)
             {

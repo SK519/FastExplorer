@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace FastExplorer.Services
@@ -33,12 +34,18 @@ namespace FastExplorer.Services
         private const ushort UsageTipSwitch = 0x42;
         private const ushort UsageContactId = 0x51;
         private const ushort UsageContactCount = 0x54;
+        private const ushort UsageScanTime = 0x56;
         private const ushort UsageX = 0x30;
         private const ushort UsageY = 0x31;
 
-        private const double HorizontalThresholdRatio = 0.06;   // タッチパッド幅の 6%
-        private const double VerticalSuppressRatio = 0.04;      // 縦に 4% 以上動いたら縦スクロール扱い
-        private const double HorizontalDominanceFactor = 1.3;   // |dx| > |dy| * 1.3
+        private const double HorizontalThresholdRatio = 0.06;      // 動いている2本指の平均でタッチパッド幅の 6%
+        private const double MinPerFingerHorizontalRatio = 0.02;   // 動いている各指とも同じ横方向に幅の 2% 以上移動必須
+        private const double ActiveMoveRatio = 0.02;               // この割合（幅/高さの 2%）以上動いた指を「動いている指」とみなす
+        private const double VerticalSuppressRatio = 0.04;         // 縦に 4% 以上動いたら縦スクロール扱い
+        private const double HorizontalDominanceFactor = 1.3;      // |dx| > |dy| * 1.3
+        private const double FrameGapResetMs = 150;                // OS に奪われた／フォーカス喪失で離脱フレームが落ちた際のリセット閾値
+        private const double MultiFingerWheelHoldMs = 300;         // 3本以上同時移動直後の慣性ホイール抑止時間
+        private const double NonParallelWheelHoldMs = 250;         // 片指静止／逆方向検出直後のホイール抑止時間
 
         [StructLayout(LayoutKind.Sequential)]
         private struct RAWINPUTDEVICE
@@ -198,6 +205,8 @@ namespace FastExplorer.Services
             public byte ReportId;
             public ushort ContactCountLinkCollection;
             public bool HasContactCount;
+            public ushort ScanTimeLinkCollection;
+            public bool HasScanTime;
             public readonly List<FingerSlot> FingerSlots = [];
 
             public void Dispose()
@@ -217,22 +226,82 @@ namespace FastExplorer.Services
             public int Y;
         }
 
+        private sealed class TrackedContact
+        {
+            public uint Id;
+            public int StartX;
+            public int StartY;
+            public int LastX;
+            public int LastY;
+            public bool SeenThisFrame;
+        }
+
         private readonly Dictionary<nint, DeviceInfo?> _deviceCache = [];
         private readonly List<ContactSample> _frameContacts = new(8);
+        private readonly List<TrackedContact> _trackedContacts = new(8);
         private int _expectedContactsInFrame;
+        private int _frameReportedCount;
+        private bool _frameHasScanTime;
+        private uint _frameScanTime;
         private readonly ushort[] _usageScratch = new ushort[16];
 
-        private bool _trackingTwoFingers;
         private bool _firedInGesture;
         private bool _suppressedAsVertical;
-        private bool _sawThreeOrMore;
-        private uint _trackId0;
-        private uint _trackId1;
-        private double _startAvgX;
-        private double _startAvgY;
-        private int _trackRangeX;
-        private int _trackRangeY;
+        private bool _suppressedAsMultiFingerMove;
+        private long _lastInputTimestamp;
+        private long _lastMultiFingerMoveTimestamp;
+        private long _lastNonParallelSwipeTimestamp;
+        private int _trackRangeX = 3000;
+        private int _trackRangeY = 2000;
         private bool _registered;
+
+        /// <summary>
+        /// ウィンドウ非アクティブ化時など、離脱フレームが届かなくなるタイミングで内部状態を初期化する。
+        /// </summary>
+        public void ResetState()
+        {
+            ClearFrameState();
+            _trackedContacts.Clear();
+            _lastInputTimestamp = 0;
+            ResetGestureFlags();
+        }
+
+        /// <summary>
+        /// 3本指以上が同時に動いている操作や、平均移動量は閾値超だが逆方向移動となっている操作の
+        /// 検出中（または直後）であれば、ホイール経路での誤発火を抑止する。
+        /// </summary>
+        public bool ShouldSuppressWheelNavigation()
+        {
+            long now = Stopwatch.GetTimestamp();
+
+            if (_lastInputTimestamp != 0 &&
+                Stopwatch.GetElapsedTime(_lastInputTimestamp, now).TotalMilliseconds >= FrameGapResetMs)
+            {
+                ClearFrameState();
+                _trackedContacts.Clear();
+                _lastInputTimestamp = 0;
+                ResetGestureFlags();
+            }
+
+            if (_suppressedAsMultiFingerMove)
+            {
+                return true;
+            }
+
+            if (_lastMultiFingerMoveTimestamp != 0 &&
+                Stopwatch.GetElapsedTime(_lastMultiFingerMoveTimestamp, now).TotalMilliseconds < MultiFingerWheelHoldMs)
+            {
+                return true;
+            }
+
+            if (_lastNonParallelSwipeTimestamp != 0 &&
+                Stopwatch.GetElapsedTime(_lastNonParallelSwipeTimestamp, now).TotalMilliseconds < NonParallelWheelHoldMs)
+            {
+                return true;
+            }
+
+            return false;
+        }
 
         public bool Register(nint hwnd)
         {
@@ -335,14 +404,62 @@ namespace FastExplorer.Services
                 return TouchpadSwipeDirection.None;
             }
 
+            long now = Stopwatch.GetTimestamp();
+
+            // OS の 3本指ジェスチャー等で離脱フレームが欠落しても次回の 2本指操作を殺さないよう、
+            // 入力が一定時間途絶えたら前のジェスチャー状態を破棄する。
+            if (_lastInputTimestamp != 0 &&
+                Stopwatch.GetElapsedTime(_lastInputTimestamp, now).TotalMilliseconds >= FrameGapResetMs)
+            {
+                ClearFrameState();
+                _trackedContacts.Clear();
+                ResetGestureFlags();
+            }
+            _lastInputTimestamp = now;
+
+            bool hasScanTime = false;
+            uint scanTime = 0;
+            if (device.HasScanTime)
+            {
+                hasScanTime = HidP_GetUsageValue(
+                    HidP_Input,
+                    UsagePageDigitizers,
+                    device.ScanTimeLinkCollection,
+                    UsageScanTime,
+                    out scanTime,
+                    device.PreparsedData,
+                    reportPtr,
+                    reportLen) == HIDP_STATUS_SUCCESS;
+            }
+
             if (contactCount > 0)
             {
                 _frameContacts.Clear();
+                _frameReportedCount = 0;
                 _expectedContactsInFrame = (int)contactCount;
+                _frameHasScanTime = hasScanTime;
+                _frameScanTime = scanTime;
+            }
+            else if (_expectedContactsInFrame == 0)
+            {
+                // 継続レポートではない ContactCount == 0 は全指離脱／アイドル状態
+                ClearFrameState();
+                _trackedContacts.Clear();
+                ResetGestureFlags();
+                return TouchpadSwipeDirection.None;
+            }
+            else if (hasScanTime && _frameHasScanTime && scanTime != _frameScanTime)
+            {
+                // ScanTime が変わっていたら別フレーム混入なので破棄
+                ClearFrameState();
+                _trackedContacts.Clear();
+                ResetGestureFlags();
+                return TouchpadSwipeDirection.None;
             }
 
             int rangeX = 0;
             int rangeY = 0;
+            int reportActiveCount = 0;
             for (int i = 0; i < device.FingerSlots.Count; i++)
             {
                 var slot = device.FingerSlots[i];
@@ -376,6 +493,8 @@ namespace FastExplorer.Services
                 }
 
                 if (!tipDown) continue;
+
+                reportActiveCount++;
 
                 uint contactId = (uint)i;
                 if (slot.HasContactId)
@@ -422,55 +541,37 @@ namespace FastExplorer.Services
 
                 rangeX = Math.Max(rangeX, slot.RangeX);
                 rangeY = Math.Max(rangeY, slot.RangeY);
-                _frameContacts.Add(new ContactSample { Id = contactId, X = (int)xVal, Y = (int)yVal });
+                AddOrUpdateFrameContact(contactId, (int)xVal, (int)yVal);
             }
 
-            // 複数レポートに分割されたフレームが揃うまで待つ
-            if (_expectedContactsInFrame > 0 && _frameContacts.Count < _expectedContactsInFrame)
+            if (device.FingerSlots.Count == 1)
             {
-                return TouchpadSwipeDirection.None;
+                _frameReportedCount++;
+                if (_expectedContactsInFrame > 0 && _frameReportedCount < _expectedContactsInFrame)
+                {
+                    return TouchpadSwipeDirection.None;
+                }
+            }
+            else
+            {
+                _frameReportedCount += reportActiveCount;
+                // マルチスロットで全スロットがアクティブかつ期待件数未達の場合のみ継続レポートを待つ。
+                // 空きスロットがある場合（リフト通知が TipSwitch=0 で含まれた場合など）はこのフレームで確定させる。
+                if (_expectedContactsInFrame > 0 &&
+                    _frameContacts.Count < _expectedContactsInFrame &&
+                    reportActiveCount >= device.FingerSlots.Count)
+                {
+                    return TouchpadSwipeDirection.None;
+                }
             }
 
-            int totalActive = _frameContacts.Count;
-            _expectedContactsInFrame = 0;
+            // フレーム確定：全コンタクトの開始位置／現在位置を更新してからフレームバッファをクリア
+            UpdateTrackedContacts(rangeX, rangeY);
+            ClearFrameState();
 
-            if (totalActive >= 3)
+            if (_trackedContacts.Count < 2)
             {
-                _sawThreeOrMore = true;
-                ResetTracking();
-                return TouchpadSwipeDirection.None;
-            }
-
-            if (totalActive < 2)
-            {
-                _sawThreeOrMore = false;
-                ResetTracking();
-                return TouchpadSwipeDirection.None;
-            }
-
-            if (_sawThreeOrMore)
-            {
-                return TouchpadSwipeDirection.None;
-            }
-
-            var c0 = _frameContacts[0];
-            var c1 = _frameContacts[1];
-            uint id0 = c0.Id <= c1.Id ? c0.Id : c1.Id;
-            uint id1 = c0.Id <= c1.Id ? c1.Id : c0.Id;
-            double avgX = (c0.X + c1.X) * 0.5;
-            double avgY = (c0.Y + c1.Y) * 0.5;
-
-            if (!_trackingTwoFingers || id0 != _trackId0 || id1 != _trackId1)
-            {
-                _trackingTwoFingers = true;
-                _firedInGesture = false;
-                _suppressedAsVertical = false;
-                _trackId0 = id0;
-                _trackId1 = id1;
-                _startAvgX = avgX;
-                _startAvgY = avgY;
-                _trackRangeX = rangeX > 0 ? rangeX : 3000;
-                _trackRangeY = rangeY > 0 ? rangeY : 2000;
+                ResetGestureFlags();
                 return TouchpadSwipeDirection.None;
             }
 
@@ -479,32 +580,158 @@ namespace FastExplorer.Services
                 return TouchpadSwipeDirection.None;
             }
 
-            double dx = avgX - _startAvgX;
-            double dy = avgY - _startAvgY;
-            double absDx = Math.Abs(dx);
-            double absDy = Math.Abs(dy);
+            if (_suppressedAsMultiFingerMove)
+            {
+                _lastMultiFingerMoveTimestamp = now;
+                return TouchpadSwipeDirection.None;
+            }
 
-            if (absDy >= _trackRangeY * VerticalSuppressRatio && absDy > absDx * 0.9)
+            // 複数本タップしていても「実際に動いている指の本数」で判定する。
+            // 3本以上が動いていれば OS のウィンドウ操作と競合させないため抑制し、
+            // ちょうど2本だけが同じ横方向に動いていれば2本指水平スワイプとして扱う。
+            double activeThresholdX = _trackRangeX * ActiveMoveRatio;
+            double activeThresholdY = _trackRangeY * ActiveMoveRatio;
+            int movingCount = 0;
+            double dx0 = 0, dy0 = 0, dx1 = 0, dy1 = 0;
+
+            for (int i = 0; i < _trackedContacts.Count; i++)
+            {
+                var c = _trackedContacts[i];
+                double dx = c.LastX - c.StartX;
+                double dy = c.LastY - c.StartY;
+                if (Math.Abs(dx) >= activeThresholdX || Math.Abs(dy) >= activeThresholdY)
+                {
+                    if (movingCount == 0)
+                    {
+                        dx0 = dx;
+                        dy0 = dy;
+                    }
+                    else if (movingCount == 1)
+                    {
+                        dx1 = dx;
+                        dy1 = dy;
+                    }
+                    movingCount++;
+                }
+            }
+
+            if (movingCount >= 3)
+            {
+                _suppressedAsMultiFingerMove = true;
+                _lastMultiFingerMoveTimestamp = now;
+                return TouchpadSwipeDirection.None;
+            }
+
+            if (movingCount != 2)
+            {
+                return TouchpadSwipeDirection.None;
+            }
+
+            double avgDx = (dx0 + dx1) * 0.5;
+            double avgDy = (dy0 + dy1) * 0.5;
+            double absAvgDx = Math.Abs(avgDx);
+            double absAvgDy = Math.Abs(avgDy);
+
+            if (absAvgDy >= _trackRangeY * VerticalSuppressRatio && absAvgDy > absAvgDx * 0.9)
             {
                 _suppressedAsVertical = true;
                 return TouchpadSwipeDirection.None;
             }
 
             double thresholdX = _trackRangeX * HorizontalThresholdRatio;
-            if (absDx >= thresholdX && absDx > absDy * HorizontalDominanceFactor)
+            if (absAvgDx >= thresholdX && absAvgDx > absAvgDy * HorizontalDominanceFactor)
             {
-                _firedInGesture = true;
-                return dx > 0 ? TouchpadSwipeDirection.Right : TouchpadSwipeDirection.Left;
+                bool sameHorizontalDirection = (dx0 > 0 && dx1 > 0) || (dx0 < 0 && dx1 < 0);
+                double minFingerX = _trackRangeX * MinPerFingerHorizontalRatio;
+                if (sameHorizontalDirection && Math.Min(Math.Abs(dx0), Math.Abs(dx1)) >= minFingerX)
+                {
+                    _firedInGesture = true;
+                    return avgDx > 0 ? TouchpadSwipeDirection.Right : TouchpadSwipeDirection.Left;
+                }
+
+                // 逆方向移動（ピンチ等）は発火させずホイール経路も抑止
+                _lastNonParallelSwipeTimestamp = now;
             }
 
             return TouchpadSwipeDirection.None;
         }
 
-        private void ResetTracking()
+        private void UpdateTrackedContacts(int rangeX, int rangeY)
         {
-            _trackingTwoFingers = false;
+            if (rangeX > 0) _trackRangeX = rangeX;
+            if (rangeY > 0) _trackRangeY = rangeY;
+
+            for (int i = 0; i < _trackedContacts.Count; i++)
+            {
+                _trackedContacts[i].SeenThisFrame = false;
+            }
+
+            for (int i = 0; i < _frameContacts.Count; i++)
+            {
+                var sample = _frameContacts[i];
+                bool found = false;
+                for (int j = 0; j < _trackedContacts.Count; j++)
+                {
+                    var tc = _trackedContacts[j];
+                    if (tc.Id == sample.Id)
+                    {
+                        tc.LastX = sample.X;
+                        tc.LastY = sample.Y;
+                        tc.SeenThisFrame = true;
+                        found = true;
+                        break;
+                    }
+                }
+
+                if (!found)
+                {
+                    _trackedContacts.Add(new TrackedContact
+                    {
+                        Id = sample.Id,
+                        StartX = sample.X,
+                        StartY = sample.Y,
+                        LastX = sample.X,
+                        LastY = sample.Y,
+                        SeenThisFrame = true
+                    });
+                }
+            }
+
+            for (int i = _trackedContacts.Count - 1; i >= 0; i--)
+            {
+                if (!_trackedContacts[i].SeenThisFrame)
+                {
+                    _trackedContacts.RemoveAt(i);
+                }
+            }
+        }
+
+        private void AddOrUpdateFrameContact(uint id, int x, int y)
+        {
+            for (int i = 0; i < _frameContacts.Count; i++)
+            {
+                if (_frameContacts[i].Id == id)
+                {
+                    _frameContacts[i] = new ContactSample { Id = id, X = x, Y = y };
+                    return;
+                }
+            }
+            _frameContacts.Add(new ContactSample { Id = id, X = x, Y = y });
+        }
+
+        private void ClearFrameState()
+        {
+            _frameContacts.Clear();
+            _expectedContactsInFrame = 0;
+            _frameReportedCount = 0;
+            _frameHasScanTime = false;
+        }
+
+        private void ResetGestureFlags()
+        {
             _firedInGesture = false;
             _suppressedAsVertical = false;
+            _suppressedAsMultiFingerMove = false;
         }
 
         private DeviceInfo? GetOrCreateDeviceInfo(nint hDevice)
@@ -553,6 +780,11 @@ namespace FastExplorer.Services
                             info.HasContactCount = true;
                             info.ContactCountLinkCollection = c.LinkCollection;
                             if (info.ReportId == 0) info.ReportId = c.ReportID;
+                        }
+                        else if (c.UsagePage == UsagePageDigitizers && c.UsageMin == UsageScanTime)
+                        {
+                            info.HasScanTime = true;
+                            info.ScanTimeLinkCollection = c.LinkCollection;
                         }
                         else if (c.LinkUsagePage == UsagePageDigitizers && c.LinkUsage == UsageFinger)
                         {
